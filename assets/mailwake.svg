@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">MailWake: an envelope riding a turquoise wake</title>
+  <rect x="2" y="2" width="92" height="92" rx="22" fill="#142A40" stroke="#41617A" stroke-width="2"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(-10 48 42)">
+      <rect x="21" y="24" width="54" height="35" rx="5" fill="#FFF1D8"/>
+      <path d="M21 27 45 44Q48 46 51 44L75 27" stroke="#142A40" stroke-width="4" fill="none"/>
+    </g>
+    <path d="M13 59Q22 65 31 59T49 59T67 59T85 59V74H13Z" fill="#142A40"/>
+    <path d="M17 64Q25 69 33 64T49 64T65 64T81 64M33 74Q41 69 49 74T65 74" stroke="#66DDCD" stroke-width="4" fill="none"/>
+  </g>
+</svg>

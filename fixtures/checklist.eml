@@ -1,0 +1,35 @@
+From: Sam <sam@example.org>
+To: Team <team@example.org>
+Date: Fri, 18 Dec 2026 12:00:00 +0000
+Message-ID: <4@example.org>
+References: <missing@example.org>
+ <3@example.org>
+Subject: Re: New schedule
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mailwake-mixed"
+
+--mailwake-mixed
+Content-Type: multipart/alternative; boundary="mailwake-alt"
+
+--mailwake-alt
+Content-Type: text/plain; charset=utf-8
+
+Here is the Friday checklist.
+--mailwake-alt
+Content-Type: text/html; charset=utf-8
+
+<p>Here is the Friday checklist.</p>
+--mailwake-alt--
+--mailwake-mixed
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="../../checklist.txt"
+Content-Transfer-Encoding: base64
+
+RnJpZGF5Cg==
+--mailwake-mixed
+Content-Type: application/octet-stream
+Content-Disposition: attachment
+Content-Transfer-Encoding: base64
+
+AAH/
+--mailwake-mixed--

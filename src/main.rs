@@ -1,0 +1,455 @@
+use anyhow::{Context, Result, anyhow, ensure};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use std::io::{self, IsTerminal};
+mod accounts;
+mod drafts;
+mod inbox;
+mod mcp;
+mod mobile;
+mod oauth;
+mod policy;
+#[derive(Parser)]
+#[command(version, about = "MailWake | Local mail for agents and terminals")]
+struct Cli {
+    #[arg(long, global = true)]
+    json: bool,
+    #[arg(long, global = true, default_value = "demo")]
+    profile: String,
+    #[command(subcommand)]
+    command: Action,
+}
+#[derive(Subcommand)]
+enum Action {
+    /// Connect a named account using a terminal and OS keyring
+    Setup {
+        #[arg(long, value_enum)]
+        preset: Option<policy::Preset>,
+    },
+    /// Save a trusted provider plist to the OS keyring without contacting servers
+    Import {
+        #[arg(long, value_enum)]
+        preset: Option<policy::Preset>,
+        #[arg(long)]
+        mobileconfig: std::path::PathBuf,
+        #[arg(long, required = true)]
+        trusted: bool,
+        #[arg(long)]
+        drafts: bool,
+        /// Enable SMTP TLS 465 and local drafts
+        #[arg(long)]
+        smtp: bool,
+    },
+    /// List locally registered aliases
+    Accounts,
+    /// Retire --profile and delete its keyring entry (keeps local drafts)
+    Remove {
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    /// Register a new profile via browser PKCE (see OAUTH.md)
+    Oauth {
+        #[arg(value_enum)]
+        provider: oauth::Provider,
+        #[arg(long)]
+        smtp: bool,
+    },
+    Doctor,
+    /// Show profile permissions without connecting
+    Capabilities,
+    /// Apply a JSON file or preset; demo previews presets without saving
+    Policy {
+        #[arg(long, required_unless_present = "preset", conflicts_with = "preset")]
+        file: Option<std::path::PathBuf>,
+        #[arg(long, value_enum)]
+        preset: Option<policy::Preset>,
+    },
+    /// Check read-only access without fetching messages or printing account details
+    Check {
+        /// One-off IMAP check using a trusted provider profile; never install or save it
+        #[arg(long)]
+        mobileconfig: Option<std::path::PathBuf>,
+    },
+    #[command(flatten)]
+    Mark(inbox::Mark),
+    #[command(flatten)]
+    Relocate(inbox::Relocate),
+    Folders,
+    Browse {
+        folder: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        before: Option<String>,
+    },
+    /// List newest messages without marking them read
+    Inbox {
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        before: Option<String>,
+    },
+    Unread {
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        before: Option<String>,
+    },
+    /// Search sender or subject with optional filters
+    Search {
+        #[command(flatten)]
+        input: inbox::Search,
+    },
+    Read {
+        id: String,
+        #[arg(long)]
+        full: bool,
+        #[command(flatten)]
+        view: inbox::ReadView,
+    },
+    /// Related same-folder headers in arrival order
+    Thread {
+        id: String,
+        /// Omit threading identifiers after matching.
+        #[arg(long)]
+        compact: bool,
+    },
+    /// List incoming attachment metadata only
+    Attachments {
+        id: String,
+    },
+    /// Save one incoming attachment to a new file (one-based index)
+    Extract {
+        id: String,
+        index: usize,
+        #[arg(long, alias = "output")]
+        out: std::path::PathBuf,
+    },
+    #[command(skip)]
+    Draft {
+        to: String,
+        subject: String,
+        body: String,
+    },
+    /// Save a local draft, never send
+    #[command(name = "draft")]
+    Compose {
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        subject: String,
+        #[arg(long)]
+        body: String,
+        #[arg(long)]
+        attach: Vec<std::path::PathBuf>,
+    },
+    #[command(skip)]
+    Reply {
+        id: String,
+        body: String,
+    },
+    /// Prepare a local reply to From
+    #[command(name = "reply")]
+    ComposeReply {
+        #[arg(long)]
+        attach: Vec<std::path::PathBuf>,
+        id: String,
+        #[arg(long)]
+        body: String,
+    },
+    ReplyAll {
+        id: String,
+        #[arg(long)]
+        body: String,
+        #[arg(long)]
+        attach: Vec<std::path::PathBuf>,
+    },
+    /// Forward text only, without original attachments
+    Forward {
+        id: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long, default_value = "")]
+        body: String,
+        #[arg(long)]
+        attach: Vec<std::path::PathBuf>,
+    },
+    Drafts,
+    Review {
+        id: i64,
+    },
+    Reject {
+        id: i64,
+    },
+    /// Confirm and submit a pending draft (offline simulation on demo)
+    Approve {
+        id: i64,
+        /// Append once only if your provider does not already save a copy
+        #[arg(long, value_name = "FOLDER")]
+        save_sent: Option<String>,
+    },
+    /// Serve a single profile via MCP on stdin/stdout
+    Mcp,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Account {
+    name: String,
+    email: String,
+    imap: String,
+    smtp: Option<String>,
+    password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    oauth: Option<oauth::Grant>,
+    write: bool,
+}
+fn entry(name: &str) -> Result<keyring::Entry> {
+    Ok(keyring::Entry::new("network.x3n.mailwake.v1", name)?)
+}
+fn ask(label: &str) -> Result<String> {
+    ensure!(
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+        "interactive terminal required"
+    );
+    eprint!("{label}: ");
+    let mut s = String::new();
+    io::stdin().read_line(&mut s)?;
+    Ok(s.trim().to_owned())
+}
+fn setup(name: String, preset: Option<policy::Preset>) -> Result<Value> {
+    ensure!(name != "demo", "choose --profile NAME (demo is reserved)");
+    let key = entry(&name)?;
+    ensure!(
+        matches!(key.get_password(), Err(keyring::Error::NoEntry)),
+        "profile already exists or keyring unavailable"
+    );
+    let email = ask("Email address")?;
+    email.parse::<lettre::Address>()?;
+    let imap = ask("IMAP hostname (TLS 993)")?;
+    let write = ask("Allow local drafts? [y/N]")? == "y";
+    let smtp = if write {
+        Some(ask("SMTP hostname (TLS 465); blank disables sending")?).filter(|x| !x.is_empty())
+    } else {
+        None
+    };
+    let password = rpassword::prompt_password("App password: ")?;
+    let a = Account {
+        name,
+        email,
+        imap,
+        smtp,
+        password,
+        oauth: None,
+        write,
+    };
+    a.connect()?;
+    accounts::register_with_preset(&a, preset)?;
+    Ok(json!({"profile":a.name,"imap":"connected","drafts":write}))
+}
+impl Account {
+    fn demo(&self) -> bool {
+        self.name == "demo"
+    }
+    fn load(name: String) -> Result<Self> {
+        if name == "demo" {
+            return Ok(Self {
+                name,
+                email: "me@example.org".into(),
+                imap: String::new(),
+                smtp: None,
+                password: String::new(),
+                oauth: None,
+                write: true,
+            });
+        }
+        let data = entry(&name)?
+            .get_password()
+            .map_err(|_| anyhow!("profile unavailable; use --profile NAME setup"))?;
+        let a: Self =
+            serde_json::from_str(&data).map_err(|_| anyhow!("invalid keyring profile"))?;
+        ensure!(a.name == name, "profile mismatch");
+        a.validate_oauth()?;
+        Ok(a)
+    }
+    fn run(&self, cmd: Action) -> Result<Value> {
+        use Action::*;
+        let op = match &cmd {
+            Mark(_) => "mark",
+            Relocate(_) => "move",
+            Extract { .. } => "extract",
+            Approve { .. } => "send",
+            Draft { .. } | Compose { .. } => "draft",
+            Reply { .. } | ComposeReply { .. } | ReplyAll { .. } | Forward { .. } => {
+                self.permit("read")?;
+                "draft"
+            }
+            Inbox { .. }
+            | Unread { .. }
+            | Search { .. }
+            | Browse { .. }
+            | Read { .. }
+            | Thread { .. }
+            | Attachments { .. }
+            | Folders
+            | Drafts
+            | Review { .. } => "read",
+            Reject { .. } => "draft",
+            Mcp
+            | Check { .. }
+            | Doctor
+            | Policy { .. }
+            | Capabilities
+            | Accounts
+            | Import { .. }
+            | Remove { .. }
+            | Setup { .. }
+            | Oauth { .. } => return self.dispatch(cmd),
+        };
+        if let Err(e) = self.permit(op) {
+            let _ = self.audit(op, "denied");
+            return Err(e);
+        }
+        self.audit(op, "attempt")?;
+        let result = self.dispatch(cmd);
+        let _ = self.audit(op, if result.is_ok() { "ok" } else { "error" });
+        result
+    }
+    fn dispatch(&self, cmd: Action) -> Result<Value> {
+        match cmd {
+            Action::Mcp => mcp::serve(self.clone()),
+            Action::Draft { to, subject, body } => self.save(to, subject, body, None),
+            Action::Compose {
+                to,
+                subject,
+                body,
+                attach,
+            } => self.compose(to, subject, body, None, attach),
+            Action::Reply { id, body } => self.reply(&id, body, vec![]),
+            Action::ComposeReply { id, body, attach } => self.reply(&id, body, attach),
+            Action::ReplyAll { id, body, attach } => self.reply_all(&id, body, attach),
+            Action::Forward {
+                id,
+                to,
+                body,
+                attach,
+            } => self.forward(&id, to, body, attach),
+            Action::Drafts => self.drafts(None),
+            Action::Review { id } => self.drafts(Some(id)),
+
+            Action::Mark(cmd) => self.mark(cmd),
+            Action::Relocate(cmd) => self.relocate(cmd),
+            Action::Folders => self.folders(),
+            Action::Browse {
+                folder,
+                limit,
+                before,
+            } => self.list(&folder, false, limit, before),
+            Action::Inbox { limit, before } => self.list("INBOX", false, limit, before),
+            Action::Unread { limit, before } => self.list("INBOX", true, limit, before),
+            Action::Search { input } => self.search(input),
+            Action::Approve { id, save_sent } => self.decide(id, true, save_sent.as_deref()),
+            Action::Reject { id } => self.decide(id, false, None),
+
+            Action::Read { id, full, view } => self.read_view(&id, full, &view),
+            Action::Check { .. } => {
+                if self.demo() {
+                    return Ok(json!({"mode":"demo","inbox_nonempty":true,"read_only":true}));
+                }
+                ensure!(
+                    !self.write && self.smtp.is_none(),
+                    "check requires a read-only profile"
+                );
+                let (mut session, _) = self.connect().context("read-only check failed")?;
+                let mailbox = session.examine("INBOX").context("cannot examine inbox")?;
+                Ok(json!({"mode":"imap","inbox_nonempty":mailbox.exists>0,"read_only":true}))
+            }
+            Action::Thread { id, compact } => self.thread(&id, compact),
+            Action::Attachments { id } => self.attachments(&id),
+            Action::Extract { id, index, out } => self.extract(&id, index, &out),
+            Action::Capabilities => self.capabilities(),
+            Action::Policy {
+                file: Some(file), ..
+            } => self.set_policy(&file),
+            Action::Policy {
+                preset: Some(preset),
+                ..
+            } => self.set_preset(preset),
+            Action::Policy { .. } => anyhow::bail!("expected a policy"),
+            Action::Doctor => {
+                if !self.demo() {
+                    self.connect()?;
+                }
+                Ok(
+                    json!({"profile":self.name,"offline":self.demo(),"drafts":self.write,"smtp_configured":self.smtp.is_some()}),
+                )
+            }
+            Action::Accounts
+            | Action::Import { .. }
+            | Action::Remove { .. }
+            | Action::Setup { .. }
+            | Action::Oauth { .. } => unreachable!(),
+        }
+    }
+}
+fn execute(cli: Cli) -> Result<Value> {
+    ensure!(
+        !cli.profile.is_empty()
+            && cli.profile.len() <= 48
+            && cli
+                .profile
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "invalid profile"
+    );
+    match &cli.command {
+        Action::Accounts => return accounts::profiles(),
+        Action::Remove { .. } => return accounts::remove(cli.profile),
+        Action::Import {
+            mobileconfig,
+            drafts,
+            smtp,
+            preset,
+            ..
+        } => return accounts::import(cli.profile, mobileconfig, *drafts, *smtp, *preset),
+        _ => (),
+    }
+    if let Action::Setup { preset } = cli.command {
+        return setup(cli.profile, preset);
+    }
+    if let Action::Check {
+        mobileconfig: Some(path),
+    } = &cli.command
+    {
+        ensure!(
+            cli.profile == "demo",
+            "do not combine --mobileconfig with a named profile"
+        );
+        return mobile::load(path)?.run(cli.command);
+    }
+    if let Action::Oauth { provider, smtp } = cli.command {
+        return oauth::setup(cli.profile, provider, smtp);
+    }
+    let account = Account::load(cli.profile)?;
+    account.run(cli.command)
+}
+fn main() {
+    let cli = Cli::try_parse().unwrap_or_else(|err| {
+        if err.use_stderr() && std::env::args_os().any(|arg|arg=="--json") {
+            eprintln!("{}",json!({"code":"usage","error":"Incorrect arguments. See mailwake --help.","retryable":false}));
+            std::process::exit(2);
+        }
+        err.exit()
+    });
+    let compact = cli.json;
+    match execute(cli) {
+        Ok(Value::Null) => (),
+        Ok(v) if compact => println!("{v}"),
+        Ok(v) => println!("{v:#}"),
+        Err(e) => {
+            eprintln!(
+                "{}",
+                json!({"error":e.to_string(),"code":"operation_failed","retryable":false})
+            );
+            std::process::exit(1)
+        }
+    }
+}
