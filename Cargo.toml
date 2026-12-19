@@ -20,6 +20,7 @@ rmcp={version="1",features=["transport-io"]}
 tokio={version="1",features=["rt-multi-thread","macros"]}
 mail-parser="1"
 imap="3.0.0-alpha.15"
+native-tls="0.2"
 lettre="0.11"
 rusqlite={version="0.37",features=["bundled"]}
 rpassword="7"

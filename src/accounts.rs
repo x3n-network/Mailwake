@@ -3,11 +3,18 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
 pub fn db() -> Result<Connection> {
-    let dir = std::env::var_os("MAILWAKE_HOME")
+    let dir = private_dir("accounts")?;
+    open(&dir.join("local.sqlite3"))
+}
+
+pub(super) fn private_dir(subdir: &str) -> Result<std::path::PathBuf> {
+    let mut dir = std::env::var_os("MAILWAKE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| dirs::data_local_dir().map(|p| p.join("mailwake")))
-        .context("no data directory")?
-        .join("accounts");
+        .context("no data directory")?;
+    if !subdir.is_empty() {
+        dir.push(subdir);
+    }
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -17,22 +24,68 @@ pub fn db() -> Result<Connection> {
     }
     builder.create(&dir)?;
     let meta = dir.symlink_metadata()?;
-    ensure!(meta.is_dir(), "expected private account directory");
+    ensure!(meta.is_dir(), "expected private storage directory");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         ensure!(
             meta.permissions().mode() & 0o077 == 0,
-            "account directory must be private"
+            "storage directory must be private"
         );
     }
-    open(&dir.canonicalize()?.join("local.sqlite3"))
+    Ok(dir.canonicalize()?)
 }
+
+#[cfg(unix)]
+fn private_file(path: &Path) -> Result<()> {
+    use std::fs::{File, OpenOptions, Permissions};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1,
+        "expected private database file"
+    );
+    if meta.mode() & 0o077 != 0 {
+        // Repair legacy modes only on the same single-link file we inspected.
+        let file = File::open(path)?;
+        let current = file.metadata()?;
+        ensure!(
+            current.dev() == meta.dev() && current.ino() == meta.ino() && current.nlink() == 1,
+            "database file changed"
+        );
+        file.set_permissions(Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+pub(super) fn private_connection(path: &Path) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    #[cfg(unix)]
+    if path != Path::new(":memory:") {
+        private_file(path)?;
+    }
+    let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    #[cfg(unix)]
+    let flags = flags - OpenFlags::SQLITE_OPEN_CREATE;
+    let c = Connection::open_with_flags(path, flags)?;
+    // Install before schema creation: concurrent first opens may both need a write lock.
+    c.busy_timeout(std::time::Duration::from_secs(2))?;
+    Ok(c)
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
-    let c = Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+    let c = private_connection(path)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY,removed INTEGER NOT NULL DEFAULT 0,policy TEXT NOT NULL DEFAULT '{}');")?;
     Ok(c)
 }

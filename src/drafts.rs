@@ -3,7 +3,8 @@ mod replies;
 mod snapshot;
 #[cfg(test)]
 mod tests;
-use lettre::{Message, SmtpTransport, Transport, transport::smtp::authentication::Credentials};
+use crate::inbox::transport;
+use lettre::Message;
 use rusqlite::{Connection, params};
 use snapshot::Snapshot;
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -53,52 +54,8 @@ impl Draft {
 impl Account {
     fn db(&self) -> Result<Connection> {
         ensure!(self.write, "profile is read-only");
-        let dir = std::env::var_os("MAILWAKE_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| dirs::data_local_dir().map(|p| p.join("mailwake")))
-            .context("no data directory")?;
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&dir)?;
-        let meta = dir.symlink_metadata()?;
-        ensure!(meta.is_dir(), "expected a private draft directory");
-        let path = dir.canonicalize()?.join("queue.sqlite3");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-            ensure!(
-                meta.permissions().mode() & 0o077 == 0,
-                "draft directory must be private (0700)"
-            );
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)
-            {
-                Ok(_) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let file = path.symlink_metadata()?;
-                    ensure!(
-                        file.is_file() && file.nlink() == 1,
-                        "expected private draft file"
-                    );
-                    if file.permissions().mode() & 0o077 != 0 {
-                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-                    }
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-        let c = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        let dir = accounts::private_dir("")?;
+        let c = accounts::private_connection(&dir.join("queue.sqlite3"))?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, sender TEXT NOT NULL, data TEXT NOT NULL,status TEXT DEFAULT 'pending',created TEXT DEFAULT CURRENT_TIMESTAMP)")?;
         Ok(c)
     }
@@ -212,18 +169,7 @@ impl Account {
                 "cancelled"
             );
             self.reserve_send(&recipients)?;
-            let t = if let Some(token) = self.access()? {
-                SmtpTransport::starttls_relay(host)?
-                    .port(587)
-                    .authentication(vec![
-                        lettre::transport::smtp::authentication::Mechanism::Xoauth2,
-                    ])
-                    .credentials(Credentials::new(self.email.clone(), token))
-            } else {
-                SmtpTransport::relay(host)?
-                    .credentials(Credentials::new(self.email.clone(), self.password.clone()))
-            };
-            Some(t.build())
+            Some((host, self.access()?))
         } else {
             None
         };
@@ -236,9 +182,16 @@ impl Account {
             "uncertain"
         };
         ensure!(c.execute("UPDATE drafts SET status=? WHERE id=? AND profile=? AND sender=? AND data=? AND status='pending'",params![status,id,self.name,self.email,data])?==1,"draft changed or already handled");
-        if let Some(t) = transport {
-            t.send_raw(msg.envelope(), &wire)
-                .context("SMTP outcome uncertain; verify before retrying")?;
+        if let Some((host, token)) = transport {
+            transport::submit(
+                host,
+                &self.email,
+                &self.password,
+                token,
+                msg.envelope(),
+                &wire,
+            )
+            .context("SMTP outcome uncertain; verify before retrying")?;
             status = "accepted";
             ensure!(c.execute(
                 "UPDATE drafts SET status='accepted' WHERE id=? AND profile=? AND sender=? AND data=? AND status='uncertain'",

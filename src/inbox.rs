@@ -1,8 +1,11 @@
 mod actions;
 mod clean;
+pub(crate) mod transport;
 pub use actions::{Mark, Relocate};
 pub use clean::ReadView;
 mod folders;
+mod monitor;
+pub use monitor::{Changes, Watch};
 mod search;
 use super::*;
 pub(crate) use folders::checked;
@@ -60,10 +63,7 @@ impl Account {
         self.open("INBOX", token)
     }
     fn login(&self, token: Option<String>) -> Result<imap::Session<imap::Connection>> {
-        let c = imap::ClientBuilder::new(&self.imap, 993)
-            .mode(imap::ConnectionMode::Tls)
-            .connect()
-            .context("IMAP TLS connection failed")?;
+        let c = transport::imap(&self.imap).context("IMAP TLS connection failed")?;
         let s = if let Some(token) = token {
             c.authenticate("XOAUTH2", &oauth::Xoauth(&self.email, &token))
         } else {

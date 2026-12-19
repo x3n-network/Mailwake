@@ -30,13 +30,24 @@ def smoke(path):
     view = run('read', 'demo-4', '--clean', '--latest-only', '--max-chars', '4')
     if len(view['body']) != 4 or not view['truncated']:
         raise SystemExit('Invalid bounded read')
-    return run('inbox', '--limit', '1'), run('attachments', 'demo-4'), view, hits
+    context = run('context', 'demo-4', '--max-chars', '7')
+    digest = run('digest', '--limit', '1')
+    baseline = run('changes')
+    server = run('integrate', 'generic')['mcpServers']['mailwake']
+    commands = {node['name'] for node in run('schema')['commands']}
+    if (context['items'][0]['body'] != 'Here is' or not context['truncated']
+            or digest['items'][0]['id'] != 'demo-4' or not baseline['baseline']
+            or baseline['items'] or run('doctor', '--offline')['checks']['imap'] != 'not_tested'
+            or Path(server['command']).resolve() != path.resolve()
+            or server['args'] != ['--profile', 'demo', 'mcp'] or 'watch' not in commands):
+        raise SystemExit('Missing or incorrect agent workflow behavior')
+    return run('inbox', '--limit', '1'), run('attachments', 'demo-4'), view, hits, context, digest, baseline
 
 expected = smoke(binary)
 if expected != smoke(Path('target/debug') / exe):
     raise SystemExit('Debug and release disagree')
 files = {exe: binary}
-for name in ('LICENSE', 'README.md', 'SECURITY.md', 'OAUTH.md', 'MESSAGES.md', 'ACCOUNTS.md', 'MAILBOX.md', 'OUTGOING.md', 'assets/mailwake.svg', 'fixtures/checklist.eml', 'skills/mailwake/SKILL.md'):
+for name in ('LICENSE', 'README.md', 'SECURITY.md', 'OAUTH.md', 'MESSAGES.md', 'ACCOUNTS.md', 'MAILBOX.md', 'OUTGOING.md', 'INTEGRATIONS.md', 'MONITOR.md', 'assets/mailwake.svg', 'fixtures/checklist.eml', 'skills/mailwake/SKILL.md'):
     files[name] = Path(name)
 archive = Path('dist') / f'mailwake-{version}-{os_name}-{arch}.zip'
 if archive.parent.is_symlink():

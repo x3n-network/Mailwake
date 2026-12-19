@@ -3,11 +3,13 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal};
 mod accounts;
+mod briefing;
 mod drafts;
 mod inbox;
 mod mcp;
 mod mobile;
 mod oauth;
+mod onboarding;
 mod policy;
 #[derive(Parser)]
 #[command(version, about = "MailWake | Local mail for agents and terminals")]
@@ -21,6 +23,8 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    #[command(flatten)]
+    Onboarding(onboarding::Command),
     /// Connect a named account using a terminal and OS keyring
     Setup {
         #[arg(long, value_enum)]
@@ -54,7 +58,12 @@ enum Action {
         #[arg(long)]
         smtp: bool,
     },
-    Doctor,
+    /// Inspect effective permissions and check IMAP access without fetching mail
+    Doctor {
+        /// Only inspect local configuration
+        #[arg(long)]
+        offline: bool,
+    },
     /// Show profile permissions without connecting
     Capabilities,
     /// Apply a JSON file or preset; demo previews presets without saving
@@ -75,7 +84,20 @@ enum Action {
     #[command(flatten)]
     Relocate(inbox::Relocate),
     Folders,
+    /// New message IDs since a cursor, or establish a baseline
+    Changes(inbox::Changes),
+    /// Wait for one page of new IDs or a timeout, then exit
+    Watch(inbox::Watch),
     Browse {
+        folder: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long)]
+        before: Option<String>,
+    },
+    /// Compact header page with unread and flagged counts for this page only
+    Digest {
+        #[arg(long, default_value = "INBOX")]
         folder: String,
         #[arg(long, default_value_t = 10)]
         limit: usize,
@@ -106,6 +128,12 @@ enum Action {
         full: bool,
         #[command(flatten)]
         view: inbox::ReadView,
+    },
+    /// Selected message first, then recent related messages; shared body budget
+    Context {
+        id: String,
+        #[arg(long,default_value_t=4000,value_parser=clap::value_parser!(u32).range(1..=65536))]
+        max_chars: u32,
     },
     /// Related same-folder headers in arrival order
     Thread {
@@ -282,20 +310,25 @@ impl Account {
                 self.permit("read")?;
                 "draft"
             }
-            Inbox { .. }
+            Digest { .. }
+            | Inbox { .. }
             | Unread { .. }
             | Search { .. }
             | Browse { .. }
             | Read { .. }
+            | Context { .. }
             | Thread { .. }
             | Attachments { .. }
+            | Changes(_)
+            | Watch(_)
             | Folders
             | Drafts
             | Review { .. } => "read",
             Reject { .. } => "draft",
-            Mcp
+            Onboarding(_)
+            | Mcp
             | Check { .. }
-            | Doctor
+            | Doctor { .. }
             | Policy { .. }
             | Capabilities
             | Accounts
@@ -338,11 +371,42 @@ impl Account {
             Action::Mark(cmd) => self.mark(cmd),
             Action::Relocate(cmd) => self.relocate(cmd),
             Action::Folders => self.folders(),
+            Action::Changes(input) => self.changes(input),
+            Action::Watch(input) => self.watch(input),
             Action::Browse {
                 folder,
                 limit,
                 before,
             } => self.list(&folder, false, limit, before),
+            Action::Digest {
+                folder,
+                limit,
+                before,
+            } => {
+                let mut page = self.list(&folder, false, limit, before)?;
+                let items = page["items"].as_array_mut().context("missing headers")?;
+                let unread = items.iter().filter(|m| m["unread"] == true).count();
+                let flagged = items.iter().filter(|m| m["flagged"] == true).count();
+                for item in items {
+                    item.as_object_mut()
+                        .context("invalid header")?
+                        .retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "id" | "from"
+                                    | "subject"
+                                    | "date"
+                                    | "unread"
+                                    | "flagged"
+                                    | "untrusted"
+                            )
+                        });
+                }
+                page["unread_in_page"] = json!(unread);
+                page["flagged_in_page"] = json!(flagged);
+                page["untrusted"] = json!(true);
+                Ok(page)
+            }
             Action::Inbox { limit, before } => self.list("INBOX", false, limit, before),
             Action::Unread { limit, before } => self.list("INBOX", true, limit, before),
             Action::Search { input } => self.search(input),
@@ -362,6 +426,7 @@ impl Account {
                 let mailbox = session.examine("INBOX").context("cannot examine inbox")?;
                 Ok(json!({"mode":"imap","inbox_nonempty":mailbox.exists>0,"read_only":true}))
             }
+            Action::Context { id, max_chars } => self.conversation(&id, max_chars as usize),
             Action::Thread { id, compact } => self.thread(&id, compact),
             Action::Attachments { id } => self.attachments(&id),
             Action::Extract { id, index, out } => self.extract(&id, index, &out),
@@ -374,15 +439,24 @@ impl Account {
                 ..
             } => self.set_preset(preset),
             Action::Policy { .. } => anyhow::bail!("expected a policy"),
-            Action::Doctor => {
-                if !self.demo() {
-                    self.connect()?;
+            Action::Doctor { offline } => {
+                let caps = self.capabilities().context("cannot inspect local policy")?;
+                let offline = offline || self.demo();
+                if !offline {
+                    self.permit("read")?;
+                    self.connect().context("IMAP login check failed")?;
                 }
                 Ok(
-                    json!({"profile":self.name,"offline":self.demo(),"drafts":self.write,"smtp_configured":self.smtp.is_some()}),
+                    json!({"profile":self.name,"offline":offline,"drafts":self.write,
+                        "smtp_configured":self.smtp.is_some(),"version":env!("CARGO_PKG_VERSION"),
+                        "checks":{"imap":if offline {"not_tested"} else {"connected"},
+                        "smtp":"not_tested","policy":"ok"},
+                        "effective":{"read":caps["read"],"draft":caps["draft"],"interactive_send":caps["interactive_send"]}
+                    }),
                 )
             }
-            Action::Accounts
+            Action::Onboarding(_)
+            | Action::Accounts
             | Action::Import { .. }
             | Action::Remove { .. }
             | Action::Setup { .. }
@@ -401,6 +475,7 @@ fn execute(cli: Cli) -> Result<Value> {
         "invalid profile"
     );
     match &cli.command {
+        Action::Onboarding(cmd) => return cmd.run(&cli.profile, cli.json),
         Action::Accounts => return accounts::profiles(),
         Action::Remove { .. } => return accounts::remove(cli.profile),
         Action::Import {
@@ -431,6 +506,28 @@ fn execute(cli: Cli) -> Result<Value> {
     let account = Account::load(cli.profile)?;
     account.run(cli.command)
 }
+fn error_code(message: &str) -> &'static str {
+    // Only map fixed top-level errors. A nested timeout must never obscure
+    // whether a message was already submitted to SMTP.
+    match message {
+        "invalid profile" => "invalid_profile",
+        "profile unavailable; use --profile NAME setup" => "profile_unavailable",
+        "invalid keyring profile" | "profile mismatch" => "profile_invalid_data",
+        "cannot inspect local policy" => "policy_unavailable",
+        "operation denied by profile policy" => "policy_denied",
+        "recipient denied" => "recipient_denied",
+        "IMAP login check failed" | "read-only check failed" => "imap_check_failed",
+        "draft not found" => "draft_not_found",
+        "no pending draft" => "draft_not_pending",
+        "SMTP outcome uncertain; verify before retrying" => "submission_uncertain",
+        "SMTP accepted; local status update failed, do not retry"
+        | "SMTP accepted; local draft changed, do not retry" => "accepted_status_error",
+        "SMTP accepted; Sent copy failed or uncertain, do not resend or blindly append again" => {
+            "accepted_copy_error"
+        }
+        _ => "operation_failed",
+    }
+}
 fn main() {
     let cli = Cli::try_parse().unwrap_or_else(|err| {
         if err.use_stderr() && std::env::args_os().any(|arg|arg=="--json") {
@@ -447,7 +544,7 @@ fn main() {
         Err(e) => {
             eprintln!(
                 "{}",
-                json!({"error":e.to_string(),"code":"operation_failed","retryable":false})
+                json!({"error":e.to_string(),"code":error_code(&e.to_string()),"retryable":false})
             );
             std::process::exit(1)
         }

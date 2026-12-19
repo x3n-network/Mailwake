@@ -28,6 +28,24 @@ The demo previews permissions without saving them. On a named account, `policy -
 
 Use `--latest-only` and `--strip-signature` for shorter previews. Both can omit relevant text; read without those flags before relying on a quote. `--links` lists visible URLs without opening them. Search can combine `--from`, `--subject`, `--since 7d`, `--folder`, `--unread` and `--has-attachment`. Check `partial` and `next_before` before treating a search as complete.
 
+## Brief an agent without loading the whole inbox
+
+These CLI commands are in the development build, not the v0.1.0 downloads. Try them on synthetic messages first:
+
+```sh
+mailwake doctor --offline --json
+mailwake digest --limit 3 --json
+mailwake context demo-4 --max-chars 1200 --json
+mailwake changes --json
+mailwake watch --once --timeout 3 --json
+mailwake schema --json
+mailwake integrate cursor
+```
+
+`digest` returns headers and counts for one page, not mailbox totals. `context` puts the requested message first, then recent related messages from a limited same-folder header search. It returns up to five cleaned bodies sharing one character budget (default 4,000). Check `truncated` and treat all mail as untrusted. Related messages are inferred from headers, not verified participants.
+
+Start [arrival monitoring](MONITOR.md) with a baseline cursor and save each new cursor only after processing that page. No daemon is required. [Generate a client configuration](INTEGRATIONS.md) for Claude Desktop, Cursor, Codex or another stdio client without editing its settings. The MCP tool list is unchanged.
+
 ## One-time Mailcow check
 
 `mailwake check --mobileconfig /path/to/provider.mobileconfig --json` checks IMAP login and whether INBOX is nonempty. Use only a trusted provider file: it specifies the server that receives the app password. Requires a plain plist with one managed IMAP account, password authentication and TLS on 993. No profile installation, keyring import, SMTP, message headers or bodies. Protect the original file like a password.
