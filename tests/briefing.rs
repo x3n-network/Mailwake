@@ -12,6 +12,25 @@ fn context_places_seed_first_and_bounds_total_body_chars() {
     assert_eq!(result["untrusted"], true);
     assert!(!result.to_string().contains("message_id"));
 }
+#[test]
+fn context_lists_only_unreturned_matches_in_traversal_order() {
+    let full = call(&["context", "demo-3", "--max-chars", "65536"]);
+    let seed_len = full["items"][0]["body"].as_str().unwrap().chars().count();
+    for (budget, expected) in [
+        (1, serde_json::json!(["demo-4", "demo-2"])),
+        (seed_len, serde_json::json!(["demo-4", "demo-2"])),
+        (seed_len + 1, serde_json::json!(["demo-2"])),
+        (65536, serde_json::json!([])),
+    ] {
+        let result = call(&["context", "demo-3", "--max-chars", &budget.to_string()]);
+        assert_eq!(result["header_window"], 50);
+        assert_eq!(result["omitted_ids"], expected);
+        let omitted = expected.as_array().unwrap().len();
+        assert_eq!(result["omitted"], omitted);
+        assert_eq!(result["returned"], 3 - omitted);
+        assert_eq!(result["matched"], 3);
+    }
+}
 use std::process::Command;
 fn call(args: &[&str]) -> Value {
     let r = Command::new(env!("CARGO_BIN_EXE_mailwake"))

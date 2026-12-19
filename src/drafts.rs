@@ -1,5 +1,6 @@
 use super::*;
 mod replies;
+mod revisions;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,21 @@ impl Account {
         let dir = accounts::private_dir("")?;
         let c = accounts::private_connection(&dir.join("queue.sqlite3"))?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, sender TEXT NOT NULL, data TEXT NOT NULL,status TEXT DEFAULT 'pending',created TEXT DEFAULT CURRENT_TIMESTAMP)")?;
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('drafts') WHERE name='revision')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            c.execute_batch(
+                "ALTER TABLE drafts ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE drafts ADD COLUMN expires TEXT;",
+            )?;
+        }
+        c.execute_batch("CREATE INDEX IF NOT EXISTS pending_queue ON drafts(profile,sender,status,id);
+        CREATE TABLE IF NOT EXISTS draft_history(draft_id INTEGER NOT NULL, revision INTEGER NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, superseded TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(draft_id,revision));")?;
+        c.execute("UPDATE drafts SET status='expired' WHERE profile=? AND sender=? AND status='pending' AND expires<=CURRENT_TIMESTAMP",params![self.name,self.email])?;
+        c.execute_batch("COMMIT")?;
         Ok(c)
     }
     pub fn save(
@@ -86,22 +102,45 @@ impl Account {
         })
     }
     fn store(&self, d: Draft) -> Result<Value> {
-        let c = self.db()?;
+        let mut db = self.db()?;
+        let c = db.transaction()?;
         d.message(self)?;
         c.execute(
-            "INSERT INTO drafts(profile,sender,data) VALUES(?,?,?)",
+            "INSERT INTO drafts(profile,sender,data,expires) VALUES(?,?,?,datetime('now','+7 days'))",
             params![self.name, self.email, serde_json::to_string(&d)?],
         )?;
-        self.drafts(Some(c.last_insert_rowid()))
+        let receipt = self.queue(&c, Some(c.last_insert_rowid()), false, None)?;
+        c.commit()?;
+        Ok(receipt)
     }
     pub fn drafts(&self, id: Option<i64>) -> Result<Value> {
-        let c = self.db()?;
-        let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) ORDER BY id DESC LIMIT 25")?;
-        let mut rows = stmt.query(params![self.name, self.email, id])?;
+        self.queue(&self.db()?, id, false, None)
+    }
+    pub fn approvals(&self, before: Option<i64>) -> Result<Value> {
+        self.queue(&self.db()?, None, true, before)
+    }
+    fn queue(
+        &self,
+        c: &Connection,
+        id: Option<i64>,
+        pending: bool,
+        before: Option<i64>,
+    ) -> Result<Value> {
+        let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created),revision,strftime('%Y-%m-%dT%H:%M:%SZ',expires) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) AND (NOT ?4 OR status='pending') AND (?5 IS NULL OR id < ?5) ORDER BY id DESC LIMIT ?6")?;
+        let mut rows = stmt.query(params![
+            self.name,
+            self.email,
+            id,
+            pending,
+            before,
+            if pending { 26 } else { 25 }
+        ])?;
         let mut items = vec![];
         while let Some(r) = rows.next()? {
             let d: Draft = serde_json::from_str(&r.get::<_, String>(1)?)?;
             let mut v = json!({"id":r.get::<_,i64>(0)?,"status":r.get::<_,String>(2)?,"created":r.get::<_,String>(3)?,"from":self.email,"to":d.to,"subject":d.subject,"untrusted":true});
+            v["revision"] = json!(r.get::<_, i64>(4)?);
+            v["expires_at"] = json!(r.get::<_, Option<String>>(5)?);
             if !d.cc.is_empty() {
                 v["cc"] = json!(d.cc);
             }
@@ -119,13 +158,26 @@ impl Account {
             }
             items.push(v)
         }
-        if id.is_some() {
+        if pending {
+            let more = items.len() > 25;
+            items.truncate(25);
+            let next = more.then(|| items[24]["id"].clone());
+            Ok(
+                json!({"profile":self.name,"items":items,"has_more":more,"next_before":next,"untrusted":true}),
+            )
+        } else if id.is_some() {
             items.pop().context("draft not found")
         } else {
             Ok(json!(items))
         }
     }
-    pub fn decide(&self, id: i64, approve: bool, save_sent: Option<&str>) -> Result<Value> {
+    pub fn decide(
+        &self,
+        id: i64,
+        approve: bool,
+        save_sent: Option<&str>,
+        expected: Option<i64>,
+    ) -> Result<Value> {
         if let Some(folder) = save_sent {
             ensure!(
                 approve
@@ -136,7 +188,11 @@ impl Account {
             );
         }
         let c = self.db()?;
-        let data:String=c.query_row("SELECT data FROM drafts WHERE profile=? AND sender=? AND id=? AND status='pending'",params![self.name,self.email,id],|r|r.get(0)).context("no pending draft")?;
+        let (data,revision,expires):(String,i64,Option<String>)=c.query_row("SELECT data,revision,expires FROM drafts WHERE profile=? AND sender=? AND id=? AND status='pending' AND (expires IS NULL OR expires>CURRENT_TIMESTAMP)",params![self.name,self.email,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("no pending draft")?;
+        ensure!(
+            expected.is_none_or(|n| n == revision),
+            "draft changed; review again"
+        );
         let draft: Draft = serde_json::from_str(&data)?;
         let msg = draft.message(self)?;
         let wire = msg.formatted();
@@ -149,6 +205,7 @@ impl Account {
                 .iter()
                 .map(ToString::to_string)
                 .collect();
+            eprintln!("Draft {id}, revision {revision}, expires (UTC) {expires:?}");
             eprintln!("Cc {:?}", draft.cc);
             for file in &draft.attachments {
                 eprintln!("Attachment {}", file.summary());
@@ -181,7 +238,7 @@ impl Account {
         } else {
             "uncertain"
         };
-        ensure!(c.execute("UPDATE drafts SET status=? WHERE id=? AND profile=? AND sender=? AND data=? AND status='pending'",params![status,id,self.name,self.email,data])?==1,"draft changed or already handled");
+        ensure!(c.execute("UPDATE drafts SET status=? WHERE id=? AND profile=? AND sender=? AND data=? AND revision=? AND status='pending' AND (expires IS NULL OR expires>CURRENT_TIMESTAMP)",params![status,id,self.name,self.email,data,revision])?==1,"draft changed; review again");
         if let Some((host, token)) = transport {
             transport::submit(
                 host,
@@ -202,7 +259,7 @@ impl Account {
                 self.append_sent(folder,&wire).context("SMTP accepted; Sent copy failed or uncertain, do not resend or blindly append again")?;
             }
         }
-        let mut v = json!({"id":id,"status":status});
+        let mut v = json!({"id":id,"status":status,"revision":revision});
         if let Some(folder) = save_sent {
             v["save_sent"] = json!(folder);
         }

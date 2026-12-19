@@ -68,7 +68,7 @@ async def test(target='grokbot', machine='desktop'):
             assert bad.is_error and bad.content[0].type == 'text' and '--body-file' not in bad.content[0].text
             assert await call('drafts') == []
             assert thread['untrusted']
-            for name in ('send','archive','mark_read','move','delete','extract','reject','review'):
+            for name in ('send','archive','mark_read','move','delete','extract','reject','review','edit','history','approvals'):
                 try:
                     await client.call_tool(name, {})
                 except MCPError as err:
@@ -77,11 +77,21 @@ async def test(target='grokbot', machine='desktop'):
                     raise AssertionError(name)
             context = await call('thread',id='demo-4',max_chars=7)
             assert context['items'][0]['body'] == 'Here is'
+            assert context['header_window'] == 50 and context['omitted_ids'] == ['demo-3', 'demo-2']
+            for field, invalid in [('header_window', '50'), ('omitted_ids', [2])]:
+                assert not validators['thread'].is_valid({k:v for k,v in context.items() if k != field}), field
+                assert not validators['thread'].is_valid({**context, field: invalid}), field
+            complete = await call('thread', id='demo-4', max_chars=65536)
+            assert complete['omitted_ids'] == [] and complete['omitted'] == 0
             assert (context['returned'],context['omitted'],context['truncation_reason']) == (1,2,'character_budget')
             assert (await call('draft',to='sam@example.org',subject='Hello',body='@sam'))['body']=='@sam'
             reply = await call('reply',id=item['id'],body='Friday works.')
             assert reply['body']=='Friday works.' and reply['parent']=='4@example.org'
             assert reply['status']=='pending'
+            assert reply['revision'] == 1 and reply['expires_at'].endswith('Z')
+            for field in ('revision','expires_at'):
+                assert not validators['reply'].is_valid({k:v for k,v in reply.items() if k != field})
+            assert all('body' not in row and 'parent' not in row for row in await call('drafts'))
             assert (await call('drafts'))[0]['id']==reply['id']
             from mcp.shared.exceptions import MCPError
             try:

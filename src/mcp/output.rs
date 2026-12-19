@@ -49,8 +49,9 @@ pub(super) fn thread() -> Schema {
         json!({"type":"object","required":["id","items","untrusted"],
  "properties":{"id":{"type":"string"},"untrusted":{"const":true},"items":{"type":"array","items":header()},
  "matched":{"type":"integer"},"returned":{"type":"integer"},"omitted":{"type":"integer"},"truncated":{"type":"boolean"},
+ "header_window":{"type":"integer","const":50},"omitted_ids":{"type":"array","items":{"type":"string"}},
  "truncation_reason":{"enum":[null,"character_budget","message_limit","header_window"]}},
- "oneOf":[page(),{"required":["matched","returned","omitted","truncated","truncation_reason"],"properties":{"items":{"type":"array","maxItems":5,"items":bodies}}}]}),
+ "oneOf":[page(),{"required":["matched","returned","omitted","omitted_ids","header_window","truncated","truncation_reason"],"properties":{"items":{"type":"array","maxItems":5,"items":bodies}}}]}),
     )
 }
 pub(super) fn attachments() -> Schema {
@@ -62,7 +63,8 @@ pub(super) fn attachments() -> Schema {
     )
 }
 fn summary() -> Value {
-    json!({"type":"object","required":["id","status","from","to","subject","created","untrusted"],"properties":{
+    json!({"type":"object","required":["id","status","from","to","subject","created","untrusted","revision","expires_at"],"properties":{
+ "revision":{"type":"integer","minimum":1},"expires_at":{"type":["string","null"]},
  "id":{"type":"integer"},"status":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"subject":{"type":"string"},"created":{"type":"string"},"untrusted":{"const":true}}})
 }
 pub(super) fn saved() -> Schema {

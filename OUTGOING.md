@@ -12,9 +12,28 @@ mailwake review 1
 mailwake approve 1 --simulate
 ```
 
-In 0.2.1, demo approval requires `--simulate`. Never use that flag on a real account; it fails rather than sending. For multiline text use `--body-file notes.txt` or pipe UTF-8 to `--body-file -` (65,536 bytes maximum). Only use trusted local input. Do not combine with `--body`. A plain mention like `@sam` is valid. Literal `-` and single `@` tokens containing a dot or path separator (such as `@file.txt`) are rejected as ambiguous body arguments. MCP takes message text only and never reads a file.
+Demo approval requires `--simulate`. Never use that flag on a real account; it fails rather than sending. For multiline text use `--body-file notes.txt` or pipe UTF-8 to `--body-file -` (65,536 bytes maximum). Only use trusted local input. Do not combine with `--body`. A plain mention like `@sam` is valid. Literal `-` and single `@` tokens containing a dot or path separator (such as `@file.txt`) are rejected as ambiguous body arguments. MCP takes message text only and never reads a file.
 
-All four compose commands create local pending drafts. Repeat `--attach PATH` for up to 10 regular files, 5 MiB combined. Use simple ASCII basenames (letters, digits, spaces, dots, underscores, parentheses and hyphens; 150 bytes maximum). Symlink files are rejected. MailWake snapshots bytes in the local SQLite queue, not paths. The queue is not encrypted and retains snapshots even after a decision. Protect its directory. Review shows filename, size and SHA-256, not file contents. Compare against a trusted file before approving. Changing or removing the original has no effect. To change anything, reject the draft (`mailwake reject 1`) and create another.
+All four compose commands create local pending drafts. Repeat `--attach PATH` for up to 10 regular files, 5 MiB combined. Use simple ASCII basenames (letters, digits, spaces, dots, underscores, parentheses and hyphens; 150 bytes maximum). Symlink files are rejected. MailWake snapshots bytes in the local SQLite queue, not paths. The queue is not encrypted and retains snapshots even after a decision. Protect its directory. Review shows filename, size and SHA-256, not file contents. Compare against a trusted file before approving. Changing or removing the original has no effect. To change recipients, the parent or attachments, reject the draft and create another.
+
+## Human approval inbox
+
+Run `mailwake approvals` for the newest 25 pending drafts. Pass `--before` the `next_before` ID for older ones. `drafts` still includes completed decisions. These examples assume draft 12 at revision 1:
+
+```sh
+mailwake review 12
+mailwake edit 12 --revision 1 --body 'Friday works. Can we start at 10?'
+mailwake history 12
+mailwake review 12 --revision 1
+mailwake review 12
+mailwake reject 12 --revision 2
+```
+
+`edit` accepts `--subject`, `--body` or `--body-file` and requires the current revision. It preserves recipients, parent and stored attachment bytes. `history` lists up to 25 revisions; use `--before` with its next cursor. Prior subjects and bodies remain on disk in **unencrypted** SQLite. Expiration and rejection prevent sending; neither erases data.
+
+New drafts expire seven days after creation in UTC. Editing does not extend the deadline. MailWake records expiration on queue access and checks the deadline again when claiming a decision. A submission already claimed can finish after the deadline. Pre-upgrade drafts start at revision 1 with `expires_at: null` and no automatic deadline. Use only the new binary with the upgraded queue; older clients do not enforce expiration.
+
+Pass `--revision N` to `approve` or `reject` to require a particular version. Without it the command selects the current version. Live approval still requires terminal confirmation. If the draft changes during confirmation, review it again. MCP cannot list the approval inbox, inspect earlier versions, edit or decide.
 
 `reply` targets From. `reply-all` starts with Reply-To if present, otherwise From, then original To and Cc. It removes the profile address and duplicates case-insensitively, not aliases. The first remaining address becomes To and the rest visible Cc (50 total maximum). It never adds Bcc. Check for unexpected addresses, lists and aliases. `forward` includes the source text and selected header details, not original attachments or HTML formatting. Attach any desired files explicitly. The completed body must fit 65,536 bytes.
 

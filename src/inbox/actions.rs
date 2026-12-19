@@ -5,14 +5,26 @@ type Session = imap::Session<imap::Connection>;
 pub enum Mark {
     #[command(name = "mark-read")]
     /// Mark a message as read
-    Seen { id: String },
+    Seen {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+    },
     #[command(name = "mark-unread")]
     /// Mark a message as unread
-    Unseen { id: String },
+    Unseen {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+    },
     /// Flag a message
-    Flag { id: String },
+    Flag {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+    },
     /// Clear a message flag
-    Unflag { id: String },
+    Unflag {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+    },
 }
 fn flags(s: &mut Session, uid: u32) -> Result<(bool, bool)> {
     let rows = s
@@ -76,15 +88,22 @@ impl Account {
 pub enum Relocate {
     /// Move a message to the archive
     Archive {
+        /// MailWake message ID from inbox, browse or search
         id: String,
         /// Mailbox folder name
         #[arg(long, default_value = "Archive")]
         folder: String,
     },
     /// Move a message to a folder
-    Move { id: String, folder: String },
+    Move {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+        /// Destination folder name as shown by folders
+        folder: String,
+    },
     /// Move only, never permanently delete
     Trash {
+        /// MailWake message ID from inbox, browse or search
         id: String,
         /// Mailbox folder name
         #[arg(long, default_value = "Trash")]

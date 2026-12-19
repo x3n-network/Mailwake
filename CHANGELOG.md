@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 preview
+
+- `approvals` lists pending drafts. Use `edit` to revise the subject or body and `history` to find earlier versions for `review`.
+- New drafts expire after seven days. Existing drafts keep their original status and have no deadline. A stale revision cannot be submitted after an intervening edit.
+- The new commands are CLI-only. MCP still has eight tools.
+- Bounded conversations list omitted message IDs. The MCP schema declares `header_window` and `omitted_ids`. CLI help now describes positional arguments.
+
 ## 0.2.2 preview
 
 - Publish output schemas for all eight MCP tools. Keep draft review and approval in the CLI.

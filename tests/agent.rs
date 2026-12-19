@@ -115,13 +115,15 @@ fn budget_accounting() {
     }
 }
 #[test]
-fn option_help() {
+fn schema_argument_help() {
     let v = cli(&["schema"], b"", true);
     for c in v["commands"].as_array().unwrap() {
         for a in c["arguments"].as_array().unwrap() {
-            if a["long"].is_string() {
-                assert!(a["help"].is_string(), "{a}");
-            }
+            assert!(
+                a["help"].as_str().is_some_and(|s| !s.trim().is_empty()),
+                "{}: {a}",
+                c["name"]
+            );
         }
     }
 }

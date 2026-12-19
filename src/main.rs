@@ -106,6 +106,7 @@ enum Action {
     },
     /// Register a new profile via browser PKCE (see OAUTH.md)
     Oauth {
+        /// Mail provider to authorize in the browser
         #[arg(value_enum)]
         provider: oauth::Provider,
         /// Enable SMTP and local drafts
@@ -147,6 +148,7 @@ enum Action {
     Watch(inbox::Watch),
     /// Page through headers in a folder
     Browse {
+        /// Folder name as shown by folders
         folder: String,
         /// Maximum results per page (1 to 50)
         #[arg(long, default_value_t = 10)]
@@ -192,6 +194,7 @@ enum Action {
     },
     /// Read a message by MailWake ID without marking it seen
     Read {
+        /// MailWake message ID from inbox, browse or search
         id: String,
         /// Remove the default preview limit; the message size cap still applies
         #[arg(long)]
@@ -201,6 +204,7 @@ enum Action {
     },
     /// Selected message first, then recent related messages; shared body budget
     Context {
+        /// MailWake message ID to show first
         id: String,
         /// Shared character budget for message bodies (1 to 65536)
         #[arg(long,default_value_t=4000,value_parser=clap::value_parser!(u32).range(1..=65536))]
@@ -208,16 +212,22 @@ enum Action {
     },
     /// Related same-folder headers in arrival order
     Thread {
+        /// MailWake message ID in the conversation
         id: String,
         /// Omit threading identifiers after matching.
         #[arg(long)]
         compact: bool,
     },
     /// List incoming attachment metadata only
-    Attachments { id: String },
+    Attachments {
+        /// MailWake message ID from inbox, browse or search
+        id: String,
+    },
     /// Save one incoming attachment to a new file (one-based index)
     Extract {
+        /// MailWake message ID containing the attachment
         id: String,
+        /// Attachment number from attachments (starts at 1)
         index: usize,
         /// Create a new file at this destination
         #[arg(long, alias = "output")]
@@ -252,12 +262,14 @@ enum Action {
         /// Attach a local file snapshot; repeat for multiple files
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
+        /// MailWake message ID to reply to
         id: String,
         #[command(flatten)]
         body: BodyInput,
     },
     /// Prepare a pending reply to all recipients
     ReplyAll {
+        /// MailWake message ID to reply to
         id: String,
         #[command(flatten)]
         body: BodyInput,
@@ -267,6 +279,7 @@ enum Action {
     },
     /// Forward text only, without original attachments
     Forward {
+        /// MailWake message ID to forward
         id: String,
         /// Recipient email address
         #[arg(long)]
@@ -279,13 +292,56 @@ enum Action {
     },
     /// List the latest 25 local drafts
     Drafts,
+    /// Show pending drafts awaiting human review, newest first
+    Approvals {
+        /// Continue below this draft ID
+        #[arg(long)]
+        before: Option<i64>,
+    },
     /// Inspect a saved draft including its body
-    Review { id: i64 },
+    Review {
+        /// Local draft ID
+        id: i64,
+        /// Inspect an earlier revision instead of the current one
+        #[arg(long)]
+        revision: Option<i64>,
+    },
+    /// List subject and status for each revision, newest first
+    History {
+        /// Local draft ID
+        id: i64,
+        /// Continue below this revision number
+        #[arg(long)]
+        before: Option<i64>,
+    },
+    /// Change a pending draft's subject or body without renewing its deadline
+    Edit {
+        /// Local draft ID
+        id: i64,
+        /// Current revision from review
+        #[arg(long)]
+        revision: i64,
+        /// Replacement subject
+        #[arg(long)]
+        subject: Option<String>,
+        #[command(flatten)]
+        body: BodyInput,
+    },
     /// Reject a pending draft permanently
-    Reject { id: i64 },
+    Reject {
+        /// Local draft ID
+        id: i64,
+        /// Require the revision shown in review
+        #[arg(long)]
+        revision: Option<i64>,
+    },
     /// Confirm and submit a pending draft (offline simulation on demo)
     Approve {
+        /// Local draft ID
         id: i64,
+        /// Require the revision shown in review
+        #[arg(long)]
+        revision: Option<i64>,
         /// Required on demo, forbidden on real profiles
         #[arg(long)]
         simulate: bool,
@@ -400,7 +456,13 @@ impl Account {
             | Watch(_)
             | Folders
             | Drafts
+            | Approvals { .. }
+            | History { .. }
             | Review { .. } => "read",
+            Edit { .. } => {
+                self.permit("read")?;
+                "draft"
+            }
             Reject { .. } => "draft",
             Onboarding(_)
             | Mcp
@@ -458,7 +520,15 @@ impl Account {
                 attach,
             } => self.forward(&id, to, body.read(true)?, attach),
             Action::Drafts => self.drafts(None),
-            Action::Review { id } => self.drafts(Some(id)),
+            Action::Approvals { before } => self.approvals(before),
+            Action::Review { id, revision } => self.review(id, revision),
+            Action::History { id, before } => self.history(id, before),
+            Action::Edit {
+                id,
+                revision,
+                subject,
+                body,
+            } => self.edit(id, revision, subject, body),
 
             Action::Mark(cmd) => self.mark(cmd),
             Action::Relocate(cmd) => self.relocate(cmd),
@@ -508,6 +578,7 @@ impl Account {
             }
             Action::Approve {
                 id,
+                revision,
                 save_sent,
                 simulate,
             } => {
@@ -515,9 +586,9 @@ impl Account {
                     simulate == self.demo(),
                     "demo approval requires --simulate; live profiles forbid --simulate"
                 );
-                self.decide(id, true, save_sent.as_deref())
+                self.decide(id, true, save_sent.as_deref(), revision)
             }
-            Action::Reject { id } => self.decide(id, false, None),
+            Action::Reject { id, revision } => self.decide(id, false, None, revision),
 
             Action::Read { id, full, view } => self.read_view(&id, full, &view),
             Action::Check { .. } => {
@@ -627,6 +698,8 @@ fn error_code(message: &str) -> &'static str {
         "recipient denied" => "recipient_denied",
         "IMAP login check failed" | "read-only check failed" => "imap_check_failed",
         "draft not found" => "draft_not_found",
+        "draft changed; review again" => "draft_changed",
+        "revision not found" => "revision_not_found",
         "no pending draft" => "draft_not_pending",
         "SMTP outcome uncertain; verify before retrying" => "submission_uncertain",
         "SMTP accepted; local status update failed, do not retry"

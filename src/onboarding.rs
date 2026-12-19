@@ -12,6 +12,7 @@ pub enum Command {
         after_help = "Grok Bot: generate grokbot-box on the bot computer (demo only), or grokbot on your desktop. Review shared bot access before adding the JSON in the MCP server editor. See INTEGRATIONS.md. No registration is needed for direct stdio tests."
     )]
     Integrate {
+        /// MCP client to generate configuration for
         #[arg(value_enum)]
         client: Client,
         /// Absolute path to MailWake (defaults to the running executable)

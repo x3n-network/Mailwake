@@ -28,7 +28,9 @@ Without flags, `read` still returns the trimmed decoded text preview (4,000 Unic
 
 MCP `read` accepts `id` and optional `clean`, `latest_only`, `strip_signature`, `links`, `max_chars`, `full`. For example, retry a truncated preview with `{"id":"demo-4","full":true}`. MCP `thread` with `id` returns headers. Add `compact: true` to omit `message_id`, `references` and `in_reply_to` after matching, as in CLI `thread --compact`.
 
-For bodies, use MCP `thread` with `{"id":"demo-2","max_chars":2000}` or CLI `mailwake context demo-2 --max-chars 2000`. Do not combine `compact: true` with `max_chars`. The character budget (1 to 65536) covers cleaned text across up to five messages, selected first. `matched` counts related headers found in the search window. `returned` counts included messages and `omitted` counts known matches left out. A clipped body still counts as returned. `truncation_reason` is `character_budget`, `message_limit`, `header_window` or null. The last window may not cover the whole folder.
+For bodies, use MCP `thread` with `{"id":"demo-2","max_chars":2000}` or CLI `mailwake context demo-2 --max-chars 2000`. Do not combine `compact: true` with `max_chars`. The character budget (1 to 65536) covers cleaned text across up to five messages. Context visits the selected message first, then other matches in descending mailbox UID order (newest arrivals first). `items` follows this order. `omitted_ids` continues it with the MailWake IDs of known matches left out by either limit, or `[]` if none. A clipped body counts as returned, not omitted.
+
+`matched` equals `returned` plus `omitted`, the length of `omitted_ids`. The search covers the newest `header_window` (50) headers plus the selected message. Matches outside that search are unknown and are not counted or listed. `truncation_reason` is `character_budget`, `message_limit`, `header_window` or null.
 
 ## Thread membership
 

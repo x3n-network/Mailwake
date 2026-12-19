@@ -24,7 +24,10 @@ mailwake read demo-4 --clean --latest-only --max-chars 800
 mailwake thread demo-4 --compact
 mailwake policy --preset assistant --json
 mailwake reply demo-2 --body 'Friday works.'
-mailwake drafts
+mailwake approvals
+mailwake review 1
+mailwake edit 1 --revision 1 --body 'Friday at 10 works for me.'
+mailwake history 1
 mailwake review 1
 mailwake approve 1 --simulate
 ```
