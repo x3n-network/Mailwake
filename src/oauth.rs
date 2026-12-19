@@ -325,6 +325,7 @@ pub fn setup(name: String, provider: Provider, smtp: bool) -> Result<Value> {
         smtp: smtp.then(|| hosts.1.into()),
         write,
         password: String::new(),
+        agent: None,
         oauth: Some(grant),
     };
     account.connect_with(Some(token))?;

@@ -26,6 +26,7 @@ jobs:
       - run: python -m pip install mcp==2.3.0
       - run: python tests/mcp_smoke.py
       - run: python tests/mcp_params.py
+      - run: python tests/mcp_agents.py
       - run: cargo build --locked --release
       - name: Package native binary
         run: python scripts/package.py

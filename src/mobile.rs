@@ -96,6 +96,7 @@ pub fn import(path: &Path, name: String, drafts: bool, smtp: bool) -> Result<Acc
         email: email.into(),
         imap: host.into(),
         password: password.into(),
+        agent: None,
         oauth: None,
         write: drafts || smtp.is_some(),
         smtp,

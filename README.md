@@ -75,6 +75,12 @@ mailwake --profile lab search invoice
 
 Use `read ID` with the exact returned ID. Reads use IMAP EXAMINE and PEEK. Default preview: 4,000 characters of the first text body; `--full` removes the character limit, not the 5 MiB raw message limit. Search checks From and Subject, simple ASCII terms only, newest 20. Pass `next_before` back with `--before` to continue. Replies use From, not Reply-To. Drafts stay local. `draft --to ADDRESS --subject SUBJECT --body TEXT` queues plain text. `drafts` shows the last 25 entries; `review ID` shows content. `reject ID` is final. **On a live SMTP profile, `approve ID` sends after interactive confirmation.** Accepted means SMTP accepted, not delivered. To append a copy, use `--save-sent Sent` only if your provider does not save one. Never retry an uncertain result without independent verification.
 
+## Privacy controls
+
+`mailwake vault status` reports whether draft content encryption is enabled. Encryption is opt-in and covers the whole local queue, not just one profile. Back up the queue and the key separately before migrating. See [Security](SECURITY.md) for key requirements and limits.
+
+For clients with isolated stdio access, you can require a named agent and restrict its permissions. Read [agent setup](INTEGRATIONS.md#named-agents) first. Adding the first agent disables anonymous tool calls for that account.
+
 ## MCP
 
 **Grok Bot:** [Install on Grok Bot's own computer](INTEGRATIONS.md#install-on-grok-bots-own-computer) for the CLI demo or `mailwake integrate grokbot-box`. For [your desktop](INTEGRATIONS.md#try-grok-bot-on-your-computer), use `mailwake integrate grokbot`. Neither demo needs mailbox credentials.
@@ -93,6 +99,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
 uv run --with mcp==2.3.0 python tests/mcp_smoke.py
+uv run --with mcp==2.3.0 python tests/mcp_params.py
+uv run --with mcp==2.3.0 python tests/mcp_agents.py
 ```
 
 ## Operator guides

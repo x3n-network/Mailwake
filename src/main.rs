@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal};
 mod accounts;
+mod agents;
 mod briefing;
 mod drafts;
 mod inbox;
@@ -151,7 +152,7 @@ enum Action {
         /// Folder name as shown by folders
         folder: String,
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -163,7 +164,7 @@ enum Action {
         #[arg(long, default_value = "INBOX")]
         folder: String,
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -172,7 +173,7 @@ enum Action {
     /// List newest messages without marking them read
     Inbox {
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -181,7 +182,7 @@ enum Action {
     /// List unread inbox messages
     Unread {
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -295,10 +296,10 @@ enum Action {
     /// Show pending drafts awaiting human review, newest first
     Approvals {
         /// Pending drafts per page (1–50)
-        #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u8).range(1..=50))]
+        #[arg(long, default_value_t = 25, allow_negative_numbers = true, value_parser = clap::value_parser!(u8).range(1..=50))]
         limit: u8,
         /// Continue below this draft ID
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true, value_parser = clap::value_parser!(i64).range(1..))]
         before: Option<i64>,
     },
     /// Inspect a saved draft including its body
@@ -314,7 +315,7 @@ enum Action {
         /// Local draft ID
         id: i64,
         /// Continue below this revision number
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true, value_parser = clap::value_parser!(i64).range(1..))]
         before: Option<i64>,
     },
     /// Change a pending draft's subject or body without renewing its deadline
@@ -353,10 +354,30 @@ enum Action {
         save_sent: Option<String>,
     },
     /// Serve a single profile via MCP on stdin/stdout
-    Mcp,
+    Mcp {
+        /// Registered agent name; supply its token through MAILWAKE_AGENT_TOKEN
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Manage named MCP clients for this profile (trusted operator only)
+    #[command(subcommand)]
+    Agent(agents::Command),
+    /// Manage draft content encryption across all profiles in this home
+    #[command(subcommand)]
+    Vault(VaultCommand),
+}
+#[derive(Subcommand)]
+enum VaultCommand {
+    /// Show whether the local queue uses content encryption
+    Status,
+    /// Encrypt existing and future draft content using MAILWAKE_VAULT_KEY
+    Enable,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Account {
+    // Runtime MCP identity must never be loaded from or persisted in a profile.
+    #[serde(skip)]
+    agent: Option<String>,
     name: String,
     email: String,
     imap: String,
@@ -402,6 +423,7 @@ fn setup(name: String, preset: Option<policy::Preset>) -> Result<Value> {
         imap,
         smtp,
         password,
+        agent: None,
         oauth: None,
         write,
     };
@@ -421,6 +443,7 @@ impl Account {
                 imap: String::new(),
                 smtp: None,
                 password: String::new(),
+                agent: None,
                 oauth: None,
                 write: true,
             });
@@ -466,9 +489,11 @@ impl Account {
                 self.permit("read")?;
                 "draft"
             }
-            Reject { .. } => "draft",
+            Reject { .. } | Vault(VaultCommand::Enable) => "draft",
+            Vault(VaultCommand::Status) => "read",
             Onboarding(_)
-            | Mcp
+            | Mcp { .. }
+            | Agent(_)
             | Check { .. }
             | Doctor { .. }
             | Policy { .. }
@@ -490,7 +515,13 @@ impl Account {
     }
     fn dispatch(&self, cmd: Action) -> Result<Value> {
         match cmd {
-            Action::Mcp => mcp::serve(self.clone()),
+            Action::Mcp { agent } => {
+                let mut server = self.clone();
+                server.agent = agent;
+                mcp::serve(server)
+            }
+            Action::Agent(command) => agents::manage(self, command),
+            Action::Vault(command) => self.vault(matches!(command, VaultCommand::Enable)),
             Action::Draft { to, subject, body } => self.save(
                 to,
                 subject,
@@ -730,6 +761,9 @@ fn usage_error(err: &clap::Error) -> &'static str {
         // Only return fixed hints, even when the parser quotes sensitive input.
         match arg.and_then(|a| a.split_whitespace().next()) {
             Some("--limit") => return "--limit requires an integer from 1 to 50.",
+            Some("--before") => {
+                return "Use --before with the next_before value from the previous page (a positive integer for approvals or history).";
+            }
             Some("--timeout") => return "--timeout requires an integer from 1 to 300 seconds.",
             Some("--max-chars") => {
                 return "--max-chars requires a positive integer; context allows up to 65536.";
@@ -777,7 +811,13 @@ fn main() {
             let error = if let Some(changed) = e.downcast_ref::<drafts::DraftChanged>() {
                 json!({"error":message,"code":"draft_changed","current_revision":changed.current_revision,"retryable":false})
             } else {
-                json!({"error":message,"code":error_code(&message),"retryable":false})
+                let hint = match message.as_str() {
+                    "invalid UID" => {
+                        "Use a MailWake ID from inbox or search, not the Message-ID. For --before, use next_before from the previous page."
+                    }
+                    _ => &message,
+                };
+                json!({"error":hint,"code":error_code(&message),"retryable":false})
             };
             eprintln!("{error}");
             std::process::exit(1)

@@ -117,7 +117,9 @@ fn budget_accounting() {
 #[test]
 fn schema_argument_help() {
     let v = cli(&["schema"], b"", true);
-    for c in v["commands"].as_array().unwrap() {
+    let mut commands: Vec<_> = v["commands"].as_array().unwrap().iter().collect();
+    while let Some(c) = commands.pop() {
+        commands.extend(c["commands"].as_array().unwrap());
         for a in c["arguments"].as_array().unwrap() {
             assert!(
                 a["help"].as_str().is_some_and(|s| !s.trim().is_empty()),
@@ -143,6 +145,42 @@ fn safe_usage_hints() {
         assert!(v["error"].as_str().unwrap().contains(opt));
         assert!(!v.to_string().contains("secret"));
     }
+}
+#[test]
+fn pagination_hint_before() {
+    for value in ["abc", "-123"] {
+        let err = cli(&["history", "1", "--before", value], b"", false);
+        assert_eq!(err["code"], "usage", "{err}");
+        let hint = err["error"].as_str().unwrap();
+        assert!(
+            hint.contains("--before") && hint.contains("next_before"),
+            "{err}"
+        );
+        assert!(!err.to_string().contains(value));
+    }
+}
+#[test]
+fn pagination_hint_limit() {
+    let err = cli(&["inbox", "--limit", "-123"], b"", false);
+    assert_eq!(err["error"], "--limit requires an integer from 1 to 50.");
+}
+#[test]
+fn pagination_hint_unknown_tokens_stay_private() {
+    for args in [&["secret-command"][..], &["inbox", "--secret-option"]] {
+        let err = cli(args, b"", false);
+        assert_eq!(err["code"], "usage");
+        assert!(!err.to_string().contains("secret"));
+    }
+}
+#[test]
+fn invalid_reply_uid_guidance() {
+    let err = cli(&["reply", "nonexistent", "--body", "hello"], b"", false);
+    let hint = err["error"].as_str().unwrap();
+    assert!(
+        hint.contains("MailWake ID") && hint.contains("inbox"),
+        "{err}"
+    );
+    assert!(!err.to_string().contains("nonexistent"));
 }
 #[test]
 fn registration_help() {

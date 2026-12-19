@@ -84,7 +84,11 @@ async def test(target='grokbot', machine='desktop'):
             assert parts['items'][0]['filename'] == 'checklist.txt'
             assert 'Friday' not in json.dumps(parts)
 
-            assert not list(Path(d).iterdir())
+            # Every call checks enrollment, even for an anonymous demo session.
+            # Only the governance database may exist; no queue or extracted files.
+            assert {p.relative_to(d).as_posix() for p in Path(d).rglob('*')} == {
+                'accounts', 'accounts/local.sqlite3'
+            }
             assert (await call('read',id=item['id']))['untrusted']
             from mcp.shared.exceptions import MCPError
             for name, args in [('reply',dict(id='demo-2',body='Hi',approve=True)),

@@ -1,6 +1,6 @@
 [package]
 name = "mailwake"
-version = "0.3.1"
+version = "0.4.0"
 rust-version = "1.98"
 edition = "2024"
 
@@ -10,7 +10,7 @@ repository="https://github.com/x3n-network/Mailwake"
 homepage="https://x3n.network"
 readme="README.md"
 keywords=["email", "imap", "smtp", "mcp", "cli"]
-include=["src/**/*.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "*.md", "assets/mailwake.svg", "fixtures/checklist.eml", "tests/*.rs", "tests/mcp_smoke.py", "tests/mcp_params.py", "skills/mailwake/SKILL.md"]
+include=["src/**/*.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "*.md", "assets/mailwake.svg", "fixtures/checklist.eml", "tests/*.rs", "tests/mcp_smoke.py", "tests/mcp_params.py", "tests/mcp_agents.py", "skills/mailwake/SKILL.md"]
 [workspace]
 [dependencies]
 plist="1"
@@ -32,6 +32,7 @@ url="2"
 ureq="3"
 sha2="0.11"
 base64="0.22"
+ring="0.17"
 getrandom="0.4"
 webbrowser="1"
 [dev-dependencies]

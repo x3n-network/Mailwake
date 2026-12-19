@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 preview
+
+- Opt in to authenticated encryption for draft content, attachment snapshots and revision text. Queue metadata and audit records remain readable.
+- Register named MCP agents with readonly or assistant permissions, revoke access and inspect recent activity. Named assistants list only their own draft summaries. The eight MCP tools still cannot approve or send.
+- CLI diagnostics explain invalid pagination values and point invalid UID errors to MailWake message IDs.
+- The first agent registration disables anonymous tool use for that account. Stop older clients before upgrading; older versions do not enforce agent permissions.
+
 ## 0.3.1 preview
 
 - MCP schemas describe draft CC and attachment metadata, reply headers and attachment search results. Both thread formats have self-contained schemas.

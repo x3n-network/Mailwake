@@ -140,22 +140,42 @@ type Output = Result<rmcp::model::CallToolResult, String>;
 impl Server {
     async fn call(&self, cmd: Action) -> Output {
         let account = self.account.clone();
-        tokio::task::spawn_blocking(move || account.run(cmd))
-            .await
-            .map_err(|_| "worker stopped".to_string())?
-            .map(|v| {
-                if v.is_array() {
-                    let mut result =
-                        rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text(
-                            v.to_string(),
-                        )]);
-                    result.structured_content = Some(json!({"items":v}));
-                    result
-                } else {
-                    rmcp::model::CallToolResult::structured(v)
-                }
-            })
-            .map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(move || -> Result<Value> {
+            let op = match &cmd {
+                Action::Inbox { .. } | Action::Unread { .. } => "inbox",
+                Action::Search { .. } => "search",
+                Action::Read { .. } => "read",
+                Action::Thread { .. } | Action::Context { .. } => "thread",
+                Action::Attachments { .. } => "attachments",
+                Action::Draft { .. } => "draft",
+                Action::Reply { .. } => "reply",
+                Action::Drafts => "drafts",
+                _ => return Err(anyhow!("operation unavailable through MCP")),
+            };
+            let name = account.agent.as_deref();
+            agents::authorize(&account, name, op)?;
+            let result = account.run(cmd);
+            if let Some(name) = name {
+                // A failed outcome log must not turn a committed draft into a retry.
+                let _ = agents::finish(&account, name, op, result.is_ok());
+            }
+            result
+        })
+        .await
+        .map_err(|_| "worker stopped".to_string())?
+        .map(|v| {
+            if v.is_array() {
+                let mut result =
+                    rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text(
+                        v.to_string(),
+                    )]);
+                result.structured_content = Some(json!({"items":v}));
+                result
+            } else {
+                rmcp::model::CallToolResult::structured(v)
+            }
+        })
+        .map_err(|e| e.to_string())
     }
     #[tool(
         output_schema = output::inbox(),
@@ -265,7 +285,7 @@ impl Server {
     #[tool(
         output_schema = output::drafts(),
         annotations(read_only_hint = true),
-        description = "List latest 25 local draft statuses."
+        description = "List up to 25 local draft statuses. Named assistants see only their own drafts."
     )]
     async fn drafts(&self, Parameters(args): Parameters<Args<Empty>>) -> Output {
         args.0?;

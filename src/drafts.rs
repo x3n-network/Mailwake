@@ -2,6 +2,9 @@ use super::*;
 mod replies;
 mod revisions;
 mod snapshot;
+mod vault;
+use rusqlite::types::Value as Cell;
+use vault::Vault;
 #[cfg(test)]
 mod tests;
 use crate::inbox::transport;
@@ -70,10 +73,11 @@ impl Draft {
     }
 }
 impl Account {
-    fn db(&self) -> Result<Connection> {
+    fn db(&self, enable: bool) -> Result<(Connection, Vault)> {
         ensure!(self.write, "profile is read-only");
         let dir = accounts::private_dir("")?;
         let c = accounts::private_connection(&dir.join("queue.sqlite3"))?;
+        c.pragma_update(None, "secure_delete", true)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT NOT NULL, sender TEXT NOT NULL, data TEXT NOT NULL,status TEXT DEFAULT 'pending',created TEXT DEFAULT CURRENT_TIMESTAMP)")?;
         c.execute_batch("BEGIN IMMEDIATE")?;
         if !c.query_row(
@@ -86,11 +90,19 @@ impl Account {
             ALTER TABLE drafts ADD COLUMN expires TEXT;",
             )?;
         }
+        if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('drafts') WHERE name='agent_owner')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            c.execute_batch("ALTER TABLE drafts ADD COLUMN agent_owner TEXT")?;
+        }
         c.execute_batch("CREATE INDEX IF NOT EXISTS pending_queue ON drafts(profile,sender,status,id);
         CREATE TABLE IF NOT EXISTS draft_history(draft_id INTEGER NOT NULL, revision INTEGER NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, superseded TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(draft_id,revision));")?;
+        let vault = Vault::load(&c, enable)?;
         c.execute("UPDATE drafts SET status='expired' WHERE profile=? AND sender=? AND status='pending' AND expires<=CURRENT_TIMESTAMP",params![self.name,self.email])?;
         c.execute_batch("COMMIT")?;
-        Ok(c)
+        Ok((c, vault))
     }
     pub fn save(
         &self,
@@ -119,44 +131,50 @@ impl Account {
         })
     }
     fn store(&self, d: Draft) -> Result<Value> {
-        let mut db = self.db()?;
-        let c = db.transaction()?;
+        let (mut db, vault) = self.db(false)?;
+        let c = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Allocate under the writer lock so the ID is authenticated before INSERT.
+        let id:i64=c.query_row("SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name='drafts'),0),coalesce(max(id),0))+1 FROM drafts",[],|r|r.get(0))?;
         d.message(self)?;
         c.execute(
-            "INSERT INTO drafts(profile,sender,data,expires) VALUES(?,?,?,datetime('now','+7 days'))",
-            params![self.name, self.email, serde_json::to_string(&d)?],
+            "INSERT INTO drafts(id,profile,sender,agent_owner,data,expires) VALUES(?,?,?,?,?,datetime('now','+7 days'))",
+            params![id,self.name, self.email, self.agent, vault.row(self,id,1).encrypt("data",serde_json::to_string(&d)?)?],
         )?;
-        let receipt = self.queue(&c, Some(c.last_insert_rowid()), None, None)?;
+        let receipt = self.queue(&c, &vault, Some(id), None, None)?;
         c.commit()?;
         Ok(receipt)
     }
     pub fn drafts(&self, id: Option<i64>) -> Result<Value> {
-        self.queue(&self.db()?, id, None, None)
+        let (c, vault) = self.db(false)?;
+        self.queue(&c, &vault, id, None, None)
     }
     pub fn approvals(&self, before: Option<i64>, limit: u8) -> Result<Value> {
-        self.queue(&self.db()?, None, Some(limit), before)
+        let (c, vault) = self.db(false)?;
+        self.queue(&c, &vault, None, Some(limit), before)
     }
     fn queue(
         &self,
         c: &Connection,
+        vault: &Vault,
         id: Option<i64>,
         page_size: Option<u8>,
         before: Option<i64>,
     ) -> Result<Value> {
         let pending = page_size.is_some();
         let limit = usize::from(page_size.unwrap_or(25));
-        let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created),revision,strftime('%Y-%m-%dT%H:%M:%SZ',expires) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) AND (NOT ?4 OR status='pending') AND (?5 IS NULL OR id < ?5) ORDER BY id DESC LIMIT ?6")?;
+        let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created),revision,strftime('%Y-%m-%dT%H:%M:%SZ',expires) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) AND (NOT ?4 OR status='pending') AND (?5 IS NULL OR id < ?5) AND (?7 IS NULL OR agent_owner=?7) ORDER BY id DESC LIMIT ?6")?;
         let mut rows = stmt.query(params![
             self.name,
             self.email,
             id,
             pending,
             before,
-            limit + usize::from(pending)
+            limit + usize::from(pending),
+            self.agent
         ])?;
         let mut items = vec![];
         while let Some(r) = rows.next()? {
-            let d: Draft = serde_json::from_str(&r.get::<_, String>(1)?)?;
+            let d = vault.row(self, r.get(0)?, r.get(4)?).draft(r.get(1)?)?;
             let mut v = json!({"id":r.get::<_,i64>(0)?,"status":r.get::<_,String>(2)?,"created":r.get::<_,String>(3)?,"from":self.email,"to":d.to,"subject":d.subject,"untrusted":true});
             v["revision"] = json!(r.get::<_, i64>(4)?);
             v["expires_at"] = json!(r.get::<_, Option<String>>(5)?);
@@ -193,7 +211,7 @@ impl Account {
             Ok(json!(items))
         }
     }
-    fn pending_draft(&self, c: &Connection, id: i64) -> Result<(String, i64, Option<String>)> {
+    fn pending_draft(&self, c: &Connection, id: i64) -> Result<(Cell, i64, Option<String>)> {
         let (data, revision, expires, expired) = c.query_row(
             "SELECT data, revision, expires, status='expired' OR coalesce(expires<=CURRENT_TIMESTAMP,0)
              FROM drafts WHERE id=? AND profile=? AND sender=? AND status IN ('pending','expired')",
@@ -219,7 +237,7 @@ impl Account {
                 "invalid Sent folder"
             );
         }
-        let c = self.db()?;
+        let (c, vault) = self.db(false)?;
         let (data, revision, expires) = self.pending_draft(&c, id)?;
         ensure!(
             expected.is_none_or(|n| n == revision),
@@ -228,7 +246,7 @@ impl Account {
                 current_revision: revision
             }
         );
-        let draft: Draft = serde_json::from_str(&data)?;
+        let draft = vault.row(self, id, revision).draft(data.clone())?;
         let msg = draft.message(self)?;
         let wire = msg.formatted();
         let transport = if approve && !self.demo() {
