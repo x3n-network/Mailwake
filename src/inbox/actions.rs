@@ -4,19 +4,15 @@ type Session = imap::Session<imap::Connection>;
 #[derive(Subcommand)]
 pub enum Mark {
     #[command(name = "mark-read")]
-    Seen {
-        id: String,
-    },
+    /// Mark a message as read
+    Seen { id: String },
     #[command(name = "mark-unread")]
-    Unseen {
-        id: String,
-    },
-    Flag {
-        id: String,
-    },
-    Unflag {
-        id: String,
-    },
+    /// Mark a message as unread
+    Unseen { id: String },
+    /// Flag a message
+    Flag { id: String },
+    /// Clear a message flag
+    Unflag { id: String },
 }
 fn flags(s: &mut Session, uid: u32) -> Result<(bool, bool)> {
     let rows = s
@@ -78,15 +74,14 @@ impl Account {
 
 #[derive(Subcommand)]
 pub enum Relocate {
+    /// Move a message to the archive
     Archive {
         id: String,
         #[arg(long, default_value = "Archive")]
         folder: String,
     },
-    Move {
-        id: String,
-        folder: String,
-    },
+    /// Move a message to a folder
+    Move { id: String, folder: String },
     /// Move only, never permanently delete
     Trash {
         id: String,

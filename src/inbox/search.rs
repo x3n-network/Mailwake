@@ -24,6 +24,7 @@ pub struct Search {
     #[arg(long)]
     folder: Option<String>,
     #[arg(long)]
+    #[schemars(range(min = 1, max = 50))]
     limit: Option<usize>,
     #[arg(long)]
     before: Option<String>,

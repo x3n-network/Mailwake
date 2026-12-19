@@ -96,7 +96,7 @@ impl Account {
     }
     pub fn drafts(&self, id: Option<i64>) -> Result<Value> {
         let c = self.db()?;
-        let mut stmt=c.prepare("SELECT id,data,status,created FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) ORDER BY id DESC LIMIT 25")?;
+        let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) ORDER BY id DESC LIMIT 25")?;
         let mut rows = stmt.query(params![self.name, self.email, id])?;
         let mut items = vec![];
         while let Some(r) = rows.next()? {

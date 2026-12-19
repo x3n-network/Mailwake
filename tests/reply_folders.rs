@@ -22,7 +22,7 @@ fn demo_move_to_mixed_case_trash_requires_confirmation() {
 fn save_sent_checks_mailbox_before_draft_lookup() {
     for folder in ["Sent\"Mail", "Sent\\Mail"] {
         rejects(
-            &["approve", "1", "--save-sent", folder],
+            &["approve", "1", "--simulate", "--save-sent", folder],
             "invalid Sent folder",
         );
     }

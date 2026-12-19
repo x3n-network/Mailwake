@@ -1,3 +1,10 @@
+fn reply_subject(s: &str) -> String {
+    if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("re:")) {
+        s.to_owned()
+    } else {
+        format!("Re: {s}")
+    }
+}
 use super::*;
 use std::path::PathBuf;
 #[test]
@@ -25,7 +32,7 @@ impl Account {
         let m = self.read(id, false)?;
         self.compose(
             m["from"].as_str().context("no sender")?.into(),
-            format!("Re: {}", m["subject"].as_str().unwrap_or_default()),
+            reply_subject(m["subject"].as_str().unwrap_or_default()),
             body,
             m["message_id"].as_str().map(String::from),
             attach,
@@ -110,7 +117,7 @@ impl Account {
         let subject = if subject.to_ascii_lowercase().starts_with("re:") {
             subject.to_owned()
         } else {
-            format!("Re: {subject}")
+            reply_subject(subject)
         };
         self.store(Draft {
             to: targets.remove(0),

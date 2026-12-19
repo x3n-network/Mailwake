@@ -51,6 +51,10 @@ impl Account {
         }
     }
     pub(crate) fn folder_for(&self, id: &str) -> Result<String> {
+        ensure!(
+            !id.contains('@'),
+            "use the MailWake id from inbox or search, not the Message-ID"
+        );
         if !id.contains(':') {
             return Ok("INBOX".into());
         }

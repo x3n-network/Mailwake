@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 preview
+
+- Require `approve ID --simulate` on demo. Live profiles reject this flag.
+- Reject unexpected arguments across all eight MCP tools. Report the MailWake version, tool hints, limit bounds and structured results. Pass `max_chars` to `thread` for bounded context.
+- Accept CLI `--body-file PATH` and `--body-file -`. Avoid duplicate reply prefixes, mark draft times UTC and date every demo message.
+- Clarify search scope, message IDs, command help, JSON usage errors and Linux build prerequisites.
+
 ## 0.2.0 preview
 
 - Generate MCP configurations for Grok Bot on your desktop or its own computer (demo only), Claude Desktop, Cursor, Codex and other stdio clients. The eight MCP tools still exclude approval and sending.

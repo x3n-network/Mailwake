@@ -9,8 +9,10 @@ mailwake reply-all demo-4 --body 'Thanks, everyone.' --attach notes.txt
 mailwake forward demo-4 --to alex@example.org --body 'FYI'
 mailwake drafts
 mailwake review 1
-mailwake approve 1
+mailwake approve 1 --simulate
 ```
+
+In 0.2.1, demo approval requires `--simulate`. Never use that flag on a real account; it fails rather than sending. For multiline text use `--body-file notes.txt` or pipe UTF-8 to `--body-file -` (65,536 bytes maximum). Only use trusted local input. Do not combine with `--body`. Literal `-` and single tokens starting with `@` are rejected as ambiguous body arguments. MCP takes message text only and never reads a file.
 
 All four compose commands create local pending drafts. Repeat `--attach PATH` for up to 10 regular files, 5 MiB combined. Use simple ASCII basenames (letters, digits, spaces, dots, underscores, parentheses and hyphens; 150 bytes maximum). Symlink files are rejected. MailWake snapshots bytes in the local SQLite queue, not paths. The queue is not encrypted and retains snapshots even after a decision. Protect its directory. Review shows filename, size and SHA-256, not file contents. Compare against a trusted file before approving. Changing or removing the original has no effect. To change anything, reject the draft (`mailwake reject 1`) and create another.
 

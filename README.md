@@ -6,11 +6,18 @@ Email for agents and terminals. One Rust binary, a JSON CLI and a local stdio MC
 
 ## Try it without an account
 
-From this directory, with stable Rust and Cargo installed:
+**Recommended:** download the ZIP and matching `.sha256` for your OS and CPU from [GitHub Releases](https://github.com/x3n-network/Mailwake/releases). In the download directory run `sha256sum -c NAME.zip.sha256` on Linux or `shasum -a 256 -c NAME.zip.sha256` on macOS. On Windows compare `Get-FileHash NAME.zip -Algorithm SHA256` to the checksum file. Stop on mismatch. Extract into a new private folder and run `./mailwake --version` (`.\mailwake.exe --version` on Windows). Linux builds use glibc. Use the executable path instead of `mailwake` below if it isn't on PATH.
+
+**From source:** use Rust 1.98 or newer and Cargo. On Debian/Ubuntu install `build-essential pkg-config cmake libssl-dev` first. With rustup, use `rustup update stable` and check `rustc --version`. From the repository:
 
 ```sh
 cargo build --locked --release
 export PATH="$PWD/target/release:$PATH"
+```
+
+Try the demo (replace `1` with the returned draft ID):
+
+```sh
 mailwake inbox --json
 mailwake search --subject schedule --has-attachment --json
 mailwake read demo-4 --clean --latest-only --max-chars 800
@@ -19,7 +26,7 @@ mailwake policy --preset assistant --json
 mailwake reply demo-2 --body 'Friday works.'
 mailwake drafts
 mailwake review 1
-mailwake approve 1
+mailwake approve 1 --simulate
 ```
 
 Use the actual draft ID returned. The default `demo` profile cannot connect or send. Its four messages are fixtures; drafts persist in SQLite. `--json` emits compact JSON; the default is indented. Runtime errors go to stderr (exit 1); usage errors exit 2.

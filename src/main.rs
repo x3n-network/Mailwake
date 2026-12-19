@@ -21,6 +21,48 @@ struct Cli {
     #[command(subcommand)]
     command: Action,
 }
+fn literal_body(text: String) -> Result<String> {
+    let s = text.trim();
+    ensure!(
+        s != "-" && !(s.starts_with('@') && !s.contains(char::is_whitespace)),
+        "expected message text; use CLI --body-file PATH or --body-file - for stdin"
+    );
+    Ok(text)
+}
+#[derive(clap::Args)]
+struct BodyInput {
+    /// Literal message text
+    #[arg(long, conflicts_with = "body_file")]
+    body: Option<String>,
+    /// Read UTF-8 text from a file or - for stdin (65536 bytes maximum)
+    #[arg(long)]
+    body_file: Option<std::path::PathBuf>,
+}
+impl BodyInput {
+    fn read(self, optional: bool) -> Result<String> {
+        use std::io::Read;
+        if let Some(path) = self.body_file {
+            let reader: Box<dyn Read> = if path.as_os_str() == "-" {
+                Box::new(io::stdin())
+            } else {
+                ensure!(path.is_file(), "expected regular body file");
+                Box::new(std::fs::File::open(path).context("cannot open body file")?)
+            };
+            let mut bytes = Vec::new();
+            reader
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .context("cannot read body file")?;
+            ensure!(bytes.len() <= 65536, "body exceeds 65536 bytes");
+            return String::from_utf8(bytes).context("body must be UTF-8");
+        }
+        match self.body {
+            Some(text) => literal_body(text),
+            None if optional => Ok(String::new()),
+            None => anyhow::bail!("provide --body TEXT or --body-file PATH"),
+        }
+    }
+}
 #[derive(Subcommand)]
 enum Action {
     #[command(flatten)]
@@ -83,11 +125,13 @@ enum Action {
     Mark(inbox::Mark),
     #[command(flatten)]
     Relocate(inbox::Relocate),
+    /// List mailbox folders
     Folders,
     /// New message IDs since a cursor, or establish a baseline
     Changes(inbox::Changes),
     /// Wait for one page of new IDs or a timeout, then exit
     Watch(inbox::Watch),
+    /// Page through headers in a folder
     Browse {
         folder: String,
         #[arg(long, default_value_t = 10)]
@@ -111,6 +155,7 @@ enum Action {
         #[arg(long)]
         before: Option<String>,
     },
+    /// List unread inbox messages
     Unread {
         #[arg(long, default_value_t = 10)]
         limit: usize,
@@ -122,6 +167,7 @@ enum Action {
         #[command(flatten)]
         input: inbox::Search,
     },
+    /// Read a message by MailWake ID without marking it seen
     Read {
         id: String,
         #[arg(long)]
@@ -143,9 +189,7 @@ enum Action {
         compact: bool,
     },
     /// List incoming attachment metadata only
-    Attachments {
-        id: String,
-    },
+    Attachments { id: String },
     /// Save one incoming attachment to a new file (one-based index)
     Extract {
         id: String,
@@ -166,29 +210,27 @@ enum Action {
         to: String,
         #[arg(long)]
         subject: String,
-        #[arg(long)]
-        body: String,
+        #[command(flatten)]
+        body: BodyInput,
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
     #[command(skip)]
-    Reply {
-        id: String,
-        body: String,
-    },
+    Reply { id: String, body: String },
     /// Prepare a local reply to From
     #[command(name = "reply")]
     ComposeReply {
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
         id: String,
-        #[arg(long)]
-        body: String,
+        #[command(flatten)]
+        body: BodyInput,
     },
+    /// Prepare a pending reply to all recipients
     ReplyAll {
         id: String,
-        #[arg(long)]
-        body: String,
+        #[command(flatten)]
+        body: BodyInput,
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
@@ -197,21 +239,23 @@ enum Action {
         id: String,
         #[arg(long)]
         to: String,
-        #[arg(long, default_value = "")]
-        body: String,
+        #[command(flatten)]
+        body: BodyInput,
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
+    /// List the latest 25 local drafts
     Drafts,
-    Review {
-        id: i64,
-    },
-    Reject {
-        id: i64,
-    },
+    /// Inspect a saved draft including its body
+    Review { id: i64 },
+    /// Reject a pending draft permanently
+    Reject { id: i64 },
     /// Confirm and submit a pending draft (offline simulation on demo)
     Approve {
         id: i64,
+        /// Required on demo, forbidden on real profiles
+        #[arg(long)]
+        simulate: bool,
         /// Append once only if your provider does not already save a copy
         #[arg(long, value_name = "FOLDER")]
         save_sent: Option<String>,
@@ -349,22 +393,24 @@ impl Account {
     fn dispatch(&self, cmd: Action) -> Result<Value> {
         match cmd {
             Action::Mcp => mcp::serve(self.clone()),
-            Action::Draft { to, subject, body } => self.save(to, subject, body, None),
+            Action::Draft { to, subject, body } => {
+                self.save(to, subject, literal_body(body)?, None)
+            }
             Action::Compose {
                 to,
                 subject,
                 body,
                 attach,
-            } => self.compose(to, subject, body, None, attach),
-            Action::Reply { id, body } => self.reply(&id, body, vec![]),
-            Action::ComposeReply { id, body, attach } => self.reply(&id, body, attach),
-            Action::ReplyAll { id, body, attach } => self.reply_all(&id, body, attach),
+            } => self.compose(to, subject, body.read(false)?, None, attach),
+            Action::Reply { id, body } => self.reply(&id, literal_body(body)?, vec![]),
+            Action::ComposeReply { id, body, attach } => self.reply(&id, body.read(false)?, attach),
+            Action::ReplyAll { id, body, attach } => self.reply_all(&id, body.read(false)?, attach),
             Action::Forward {
                 id,
                 to,
                 body,
                 attach,
-            } => self.forward(&id, to, body, attach),
+            } => self.forward(&id, to, body.read(true)?, attach),
             Action::Drafts => self.drafts(None),
             Action::Review { id } => self.drafts(Some(id)),
 
@@ -409,8 +455,22 @@ impl Account {
             }
             Action::Inbox { limit, before } => self.list("INBOX", false, limit, before),
             Action::Unread { limit, before } => self.list("INBOX", true, limit, before),
-            Action::Search { input } => self.search(input),
-            Action::Approve { id, save_sent } => self.decide(id, true, save_sent.as_deref()),
+            Action::Search { input } => {
+                let mut page = self.search(input)?;
+                page["query_fields"] = json!(["from", "subject"]);
+                Ok(page)
+            }
+            Action::Approve {
+                id,
+                save_sent,
+                simulate,
+            } => {
+                ensure!(
+                    simulate == self.demo(),
+                    "demo approval requires --simulate; live profiles forbid --simulate"
+                );
+                self.decide(id, true, save_sent.as_deref())
+            }
             Action::Reject { id } => self.decide(id, false, None),
 
             Action::Read { id, full, view } => self.read_view(&id, full, &view),
@@ -474,6 +534,9 @@ fn execute(cli: Cli) -> Result<Value> {
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
         "invalid profile"
     );
+    if matches!(cli.command, Action::Approve { simulate: true, .. }) {
+        ensure!(cli.profile == "demo", "--simulate requires demo");
+    }
     match &cli.command {
         Action::Onboarding(cmd) => return cmd.run(&cli.profile, cli.json),
         Action::Accounts => return accounts::profiles(),
@@ -528,10 +591,27 @@ fn error_code(message: &str) -> &'static str {
         _ => "operation_failed",
     }
 }
+fn usage_error(err: &clap::Error) -> &'static str {
+    use clap::error::ErrorKind::*;
+    // Never echo arbitrary argument values or paths in machine output.
+    match err.kind() {
+        UnknownArgument => "Unknown argument. Check mailwake <command> --help.",
+        InvalidSubcommand => "Unknown command. See mailwake --help.",
+        MissingRequiredArgument => "Required argument missing. Check mailwake <command> --help.",
+        ArgumentConflict => "Conflicting arguments. Check mailwake <command> --help.",
+        InvalidValue | ValueValidation => {
+            "Invalid argument value. Check mailwake <command> --help."
+        }
+        _ => "Incorrect arguments. See mailwake --help.",
+    }
+}
 fn main() {
     let cli = Cli::try_parse().unwrap_or_else(|err| {
-        if err.use_stderr() && std::env::args_os().any(|arg|arg=="--json") {
-            eprintln!("{}",json!({"code":"usage","error":"Incorrect arguments. See mailwake --help.","retryable":false}));
+        if err.use_stderr() && std::env::args_os().any(|arg| arg == "--json") {
+            eprintln!(
+                "{}",
+                json!({"code":"usage","error":usage_error(&err),"retryable":false})
+            );
             std::process::exit(2);
         }
         err.exit()

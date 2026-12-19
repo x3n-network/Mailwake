@@ -5,8 +5,13 @@ fn approval_once() {
     let a = run(&d, &["reply", "demo-2", "--body", "Friday works"], true);
     assert_eq!(a["status"], "pending");
     assert_eq!(a["to"], "sam@example.org");
-    assert_eq!(run(&d, &["approve", "1"], true)["status"], "simulated");
     run(&d, &["approve", "1"], false);
+    assert_eq!(run(&d, &["review", "1"], true)["status"], "pending");
+    assert_eq!(
+        run(&d, &["approve", "1", "--simulate"], true)["status"],
+        "simulated"
+    );
+    run(&d, &["approve", "1", "--simulate"], false);
     run(
         &d,
         &[

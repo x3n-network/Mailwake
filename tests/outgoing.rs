@@ -58,8 +58,14 @@ fn sent_is_opt_in_and_terminal() {
             .status
             .success()
     };
-    assert!(fails(&["approve", "1", "--save-sent", "bad\nfolder"]));
-    let v = cli(h, &["approve", "1", "--save-sent", "Sent"]);
+    assert!(fails(&[
+        "approve",
+        "1",
+        "--simulate",
+        "--save-sent",
+        "bad\nfolder"
+    ]));
+    let v = cli(h, &["approve", "1", "--simulate", "--save-sent", "Sent"]);
     assert_eq!(v["status"], "simulated");
     assert_eq!(v["save_sent"], "Sent");
     assert!(fails(&["approve", "1"]));
@@ -91,7 +97,7 @@ fn reply_snapshot_tamper() {
     );
     let out = Command::new(env!("CARGO_BIN_EXE_mailwake"))
         .env("MAILWAKE_HOME", h.join("private"))
-        .args(["approve", "1"])
+        .args(["approve", "1", "--simulate"])
         .output()
         .unwrap();
     assert!(!out.status.success());

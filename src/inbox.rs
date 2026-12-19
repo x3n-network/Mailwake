@@ -14,9 +14,9 @@ use mail_parser::MessageParser;
 use search::Criteria;
 pub use search::Search;
 const DEMO: [&str; 4] = [
-    "From: Kai <kai@example.org>\r\nSubject: Welcome aboard\r\nMessage-ID: <1@example.org>\r\n\r\nThe demo is offline. Try mailwake read demo-2.",
-    "From: Sam <sam@example.org>\r\nSubject: Friday launch\r\nMessage-ID: <2@example.org>\r\n\r\nCan we move the launch to Friday?",
-    "From: Kai <kai@example.org>\r\nSubject: New schedule\r\nMessage-ID: <3@example.org>\r\nIn-Reply-To: <2@example.org>\r\n\r\nPlease send the checklist.",
+    "From: Kai <kai@example.org>\r\nSubject: Welcome aboard\r\nDate: 15 Dec 2026 12:00:00 +0000\r\nMessage-ID: <1@example.org>\r\n\r\nThe demo is offline. Try mailwake read demo-2.",
+    "From: Sam <sam@example.org>\r\nSubject: Friday launch\r\nDate: 16 Dec 2026 12:00:00 +0000\r\nMessage-ID: <2@example.org>\r\n\r\nCan we move the launch to Friday?",
+    "From: Kai <kai@example.org>\r\nSubject: New schedule\r\nDate: 17 Dec 2026 12:00:00 +0000\r\nMessage-ID: <3@example.org>\r\nIn-Reply-To: <2@example.org>\r\n\r\nPlease send the checklist.",
     include_str!("../fixtures/checklist.eml"),
 ];
 fn parse(
@@ -144,6 +144,7 @@ impl Account {
             }
         }
         page["id"] = json!(id);
+        page["untrusted"] = json!(true);
         Ok(page)
     }
     fn headers(
