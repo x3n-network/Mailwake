@@ -62,7 +62,14 @@ fn schema_exposes_clap_arguments_not_runtime_values() {
     };
     assert_eq!(
         arg("integrate", "client")["values"],
-        json!(["claude-desktop", "cursor", "codex", "generic"])
+        json!([
+            "claude-desktop",
+            "cursor",
+            "codex",
+            "grokbot",
+            "grokbot-box",
+            "generic"
+        ])
     );
     assert_eq!(arg("schema", "profile")["defaults"], json!(["demo"]));
     assert_eq!(arg("draft", "to")["required"], true);
@@ -104,6 +111,35 @@ fn success(args: &[&str]) -> String {
     );
     assert!(out.stderr.is_empty());
     String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn grokbot_box_uses_its_own_binary_and_demo_only() {
+    let config: Value = serde_json::from_str(&success(&["integrate", "grokbot-box"])).unwrap();
+    let server = &config["mcpServers"]["mailwake"];
+    assert_eq!(server["executionTarget"], "box");
+    assert_eq!(server["args"], json!(["--profile", "demo", "mcp"]));
+    assert!(std::path::Path::new(server["command"].as_str().unwrap()).is_absolute());
+    let denied = cli(&["integrate", "grokbot-box", "--profile", "work", "--json"]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+}
+
+#[test]
+fn grokbot_targets_the_desktop_with_one_server() {
+    let exe = std::env::current_exe()
+        .unwrap()
+        .with_file_name("MailWake Demo");
+    for (name, profile) in [("grokbot", "demo"), ("grok-bot", "test_1")] {
+        let mut args = vec!["integrate", name, "--executable", exe.to_str().unwrap()];
+        if profile != "demo" {
+            args.extend(["--profile", profile, "--json"]);
+        }
+        let config: Value = serde_json::from_str(&success(&args)).unwrap();
+        assert_eq!(
+            config,
+            json!({"mcpServers":{"mailwake":{"executionTarget":"desktop","command":exe,"args":["--profile",profile,"mcp"]}}})
+        );
+    }
 }
 
 #[test]

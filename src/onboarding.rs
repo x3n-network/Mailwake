@@ -22,6 +22,12 @@ pub enum Client {
     ClaudeDesktop,
     Cursor,
     Codex,
+    /// Grok Bot desktop app, using the local computer rather than a remote box
+    #[value(name = "grokbot", alias = "grok-bot")]
+    GrokBot,
+    /// Run the demo on Grok Bot's own computer
+    #[value(name = "grokbot-box")]
+    GrokBotBox,
     #[value(alias = "json")]
     Generic,
 }
@@ -87,6 +93,17 @@ impl Command {
                     }
                     Client::Codex => {
                         Ok(json!({"mcp_servers":{"mailwake":{"command":command,"args":args}}}))
+                    }
+                    Client::GrokBot | Client::GrokBotBox => {
+                        let target = if matches!(client, Client::GrokBotBox) {
+                            ensure!(profile == "demo", "grokbot-box requires the demo profile");
+                            "box"
+                        } else {
+                            "desktop"
+                        };
+                        Ok(json!({"mcpServers":{"mailwake":{
+                            "executionTarget":target, "command":command, "args":args
+                        }}}))
                     }
                     Client::ClaudeDesktop | Client::Cursor | Client::Generic => {
                         Ok(json!({"mcpServers":{"mailwake":{"command":command,"args":args}}}))

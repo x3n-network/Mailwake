@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 preview
+
+- Generate MCP configurations for Grok Bot on your desktop or its own computer (demo only), Claude Desktop, Cursor, Codex and other stdio clients. The eight MCP tools still exclude approval and sending.
+- Check new arrivals with `changes` or `watch --once`. Use `digest` for headers and `context` for a bounded conversation.
+- Inspect the CLI with `schema --json`, run `doctor --offline`, and distinguish more errors by code.
+- Limit IMAP and SMTP setup waits and socket I/O, protect both local databases and handle concurrent initialization. Drafts remain unencrypted.
+
 ## 0.1.0 preview
 
 - One binary with a JSON CLI, local stdio MCP server and offline demo.

@@ -1,4 +1,4 @@
-import asyncio, json, os, tempfile
+import asyncio, json, os, subprocess, tempfile
 from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -6,7 +6,11 @@ from mcp.client.stdio import stdio_client
 async def test():
     with tempfile.TemporaryDirectory() as d:
         exe = Path('target/debug') / ('mailwake.exe' if os.name == 'nt' else 'mailwake')
-        params = StdioServerParameters(command=str(exe.resolve()),args=['mcp'],env={'MAILWAKE_HOME': d})
+        config = json.loads(subprocess.check_output([exe.resolve(), 'integrate', 'grokbot'], timeout=15))
+        server = config['mcpServers']['mailwake']
+        assert server['executionTarget'] == 'desktop'
+        assert Path(server['command']).samefile(exe) and server['args'] == ['--profile', 'demo', 'mcp']
+        params = StdioServerParameters(command=server['command'], args=server['args'], env={'MAILWAKE_HOME': d})
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = {t.name for t in (await client.list_tools()).tools}

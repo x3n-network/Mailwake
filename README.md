@@ -30,7 +30,7 @@ Use `--latest-only` and `--strip-signature` for shorter previews. Both can omit 
 
 ## Brief an agent without loading the whole inbox
 
-These CLI commands are in the development build, not the v0.1.0 downloads. Try them on synthetic messages first:
+These CLI commands require v0.2.0 or newer. Try them on synthetic messages first:
 
 ```sh
 mailwake doctor --offline --json
@@ -66,6 +66,8 @@ mailwake --profile lab search invoice
 Use `read ID` with the exact returned ID. Reads use IMAP EXAMINE and PEEK. Default preview: 4,000 characters of the first text body; `--full` removes the character limit, not the 5 MiB raw message limit. Search checks From and Subject, simple ASCII terms only, newest 20. Pass `next_before` back with `--before` to continue. Replies use From, not Reply-To. Drafts stay local. `draft --to ADDRESS --subject SUBJECT --body TEXT` queues plain text. `drafts` shows the last 25 entries; `review ID` shows content. `reject ID` is final. **On a live SMTP profile, `approve ID` sends after interactive confirmation.** Accepted means SMTP accepted, not delivered. To append a copy, use `--save-sent Sent` only if your provider does not save one. Never retry an uncertain result without independent verification.
 
 ## MCP
+
+**Grok Bot:** [Install on Grok Bot's own computer](INTEGRATIONS.md#install-on-grok-bots-own-computer) for the CLI demo or `mailwake integrate grokbot-box`. For [your desktop](INTEGRATIONS.md#try-grok-bot-on-your-computer), use `mailwake integrate grokbot`. Neither demo needs mailbox credentials.
 
 ```json
 {"mcpServers":{"mailwake":{"command":"/absolute/path/to/mailwake","args":["--profile","demo","mcp"]}}}

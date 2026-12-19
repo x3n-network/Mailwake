@@ -34,6 +34,9 @@ def smoke(path):
     digest = run('digest', '--limit', '1')
     baseline = run('changes')
     server = run('integrate', 'generic')['mcpServers']['mailwake']
+    for client, target in [('grokbot', 'desktop'), ('grokbot-box', 'box')]:
+        if run('integrate', client) != {'mcpServers': {'mailwake': {**server, 'executionTarget': target}}}:
+            raise SystemExit(f'Incorrect {client} configuration')
     commands = {node['name'] for node in run('schema')['commands']}
     if (context['items'][0]['body'] != 'Here is' or not context['truncated']
             or digest['items'][0]['id'] != 'demo-4' or not baseline['baseline']
