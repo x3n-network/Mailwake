@@ -14,18 +14,23 @@ mod policy;
 #[derive(Parser)]
 #[command(version, about = "MailWake | Local mail for agents and terminals")]
 struct Cli {
+    /// Print compact JSON and machine-readable usage errors
     #[arg(long, global = true)]
     json: bool,
+    /// Local account alias; demo uses synthetic mail
     #[arg(long, global = true, default_value = "demo")]
     profile: String,
     #[command(subcommand)]
     command: Action,
 }
-fn literal_body(text: String) -> Result<String> {
+fn literal_body(text: String, hint: &str) -> Result<String> {
     let s = text.trim();
     ensure!(
-        s != "-" && !(s.starts_with('@') && !s.contains(char::is_whitespace)),
-        "expected message text; use CLI --body-file PATH or --body-file - for stdin"
+        s != "-"
+            && !(s.starts_with('@')
+                && !s.contains(char::is_whitespace)
+                && s.contains(['.', '/', '\\'])),
+        "expected message text; {hint}"
     );
     Ok(text)
 }
@@ -57,7 +62,7 @@ impl BodyInput {
             return String::from_utf8(bytes).context("body must be UTF-8");
         }
         match self.body {
-            Some(text) => literal_body(text),
+            Some(text) => literal_body(text, "use --body-file PATH or --body-file - for stdin"),
             None if optional => Ok(String::new()),
             None => anyhow::bail!("provide --body TEXT or --body-file PATH"),
         }
@@ -69,17 +74,22 @@ enum Action {
     Onboarding(onboarding::Command),
     /// Connect a named account using a terminal and OS keyring
     Setup {
+        /// Choose a permission preset
         #[arg(long, value_enum)]
         preset: Option<policy::Preset>,
     },
     /// Save a trusted provider plist to the OS keyring without contacting servers
     Import {
+        /// Choose a permission preset
         #[arg(long, value_enum)]
         preset: Option<policy::Preset>,
+        /// Path to the trusted provider configuration
         #[arg(long)]
         mobileconfig: std::path::PathBuf,
+        /// Confirm you trust this provider configuration
         #[arg(long, required = true)]
         trusted: bool,
+        /// Allow local pending drafts
         #[arg(long)]
         drafts: bool,
         /// Enable SMTP TLS 465 and local drafts
@@ -90,6 +100,7 @@ enum Action {
     Accounts,
     /// Retire --profile and delete its keyring entry (keeps local drafts)
     Remove {
+        /// Confirm removal of this local profile
         #[arg(long, required = true)]
         confirm: bool,
     },
@@ -97,6 +108,7 @@ enum Action {
     Oauth {
         #[arg(value_enum)]
         provider: oauth::Provider,
+        /// Enable SMTP and local drafts
         #[arg(long)]
         smtp: bool,
     },
@@ -110,8 +122,10 @@ enum Action {
     Capabilities,
     /// Apply a JSON file or preset; demo previews presets without saving
     Policy {
+        /// Read a policy from this JSON file
         #[arg(long, required_unless_present = "preset", conflicts_with = "preset")]
         file: Option<std::path::PathBuf>,
+        /// Choose a permission preset
         #[arg(long, value_enum)]
         preset: Option<policy::Preset>,
     },
@@ -134,31 +148,40 @@ enum Action {
     /// Page through headers in a folder
     Browse {
         folder: String,
+        /// Maximum results per page (1 to 50)
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Continue with next_before from the previous page
         #[arg(long)]
         before: Option<String>,
     },
     /// Compact header page with unread and flagged counts for this page only
     Digest {
+        /// Mailbox folder name
         #[arg(long, default_value = "INBOX")]
         folder: String,
+        /// Maximum results per page (1 to 50)
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Continue with next_before from the previous page
         #[arg(long)]
         before: Option<String>,
     },
     /// List newest messages without marking them read
     Inbox {
+        /// Maximum results per page (1 to 50)
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Continue with next_before from the previous page
         #[arg(long)]
         before: Option<String>,
     },
     /// List unread inbox messages
     Unread {
+        /// Maximum results per page (1 to 50)
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// Continue with next_before from the previous page
         #[arg(long)]
         before: Option<String>,
     },
@@ -170,6 +193,7 @@ enum Action {
     /// Read a message by MailWake ID without marking it seen
     Read {
         id: String,
+        /// Remove the default preview limit; the message size cap still applies
         #[arg(long)]
         full: bool,
         #[command(flatten)]
@@ -178,6 +202,7 @@ enum Action {
     /// Selected message first, then recent related messages; shared body budget
     Context {
         id: String,
+        /// Shared character budget for message bodies (1 to 65536)
         #[arg(long,default_value_t=4000,value_parser=clap::value_parser!(u32).range(1..=65536))]
         max_chars: u32,
     },
@@ -194,6 +219,7 @@ enum Action {
     Extract {
         id: String,
         index: usize,
+        /// Create a new file at this destination
         #[arg(long, alias = "output")]
         out: std::path::PathBuf,
     },
@@ -206,12 +232,15 @@ enum Action {
     /// Save a local draft, never send
     #[command(name = "draft")]
     Compose {
+        /// Recipient email address
         #[arg(long)]
         to: String,
+        /// Message subject
         #[arg(long)]
         subject: String,
         #[command(flatten)]
         body: BodyInput,
+        /// Attach a local file snapshot; repeat for multiple files
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
@@ -220,6 +249,7 @@ enum Action {
     /// Prepare a local reply to From
     #[command(name = "reply")]
     ComposeReply {
+        /// Attach a local file snapshot; repeat for multiple files
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
         id: String,
@@ -231,16 +261,19 @@ enum Action {
         id: String,
         #[command(flatten)]
         body: BodyInput,
+        /// Attach a local file snapshot; repeat for multiple files
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
     /// Forward text only, without original attachments
     Forward {
         id: String,
+        /// Recipient email address
         #[arg(long)]
         to: String,
         #[command(flatten)]
         body: BodyInput,
+        /// Attach a local file snapshot; repeat for multiple files
         #[arg(long)]
         attach: Vec<std::path::PathBuf>,
     },
@@ -393,16 +426,29 @@ impl Account {
     fn dispatch(&self, cmd: Action) -> Result<Value> {
         match cmd {
             Action::Mcp => mcp::serve(self.clone()),
-            Action::Draft { to, subject, body } => {
-                self.save(to, subject, literal_body(body)?, None)
-            }
+            Action::Draft { to, subject, body } => self.save(
+                to,
+                subject,
+                literal_body(
+                    body,
+                    "pass the message directly in body, not a file reference",
+                )?,
+                None,
+            ),
             Action::Compose {
                 to,
                 subject,
                 body,
                 attach,
             } => self.compose(to, subject, body.read(false)?, None, attach),
-            Action::Reply { id, body } => self.reply(&id, literal_body(body)?, vec![]),
+            Action::Reply { id, body } => self.reply(
+                &id,
+                literal_body(
+                    body,
+                    "pass the message directly in body, not a file reference",
+                )?,
+                vec![],
+            ),
             Action::ComposeReply { id, body, attach } => self.reply(&id, body.read(false)?, attach),
             Action::ReplyAll { id, body, attach } => self.reply_all(&id, body.read(false)?, attach),
             Action::Forward {
@@ -594,6 +640,34 @@ fn error_code(message: &str) -> &'static str {
 fn usage_error(err: &clap::Error) -> &'static str {
     use clap::error::ErrorKind::*;
     // Never echo arbitrary argument values or paths in machine output.
+    use clap::error::{ContextKind, ContextValue};
+    if matches!(
+        err.kind(),
+        InvalidValue | ValueValidation | MissingRequiredArgument
+    ) {
+        let arg = match err.get(ContextKind::InvalidArg) {
+            Some(ContextValue::String(s)) => Some(s.as_str()),
+            Some(ContextValue::Strings(v)) => v.first().map(String::as_str),
+            _ => None,
+        };
+        // Only return fixed hints, even when the parser quotes sensitive input.
+        match arg.and_then(|a| a.split_whitespace().next()) {
+            Some("--limit") => return "--limit requires an integer from 1 to 50.",
+            Some("--timeout") => return "--timeout requires an integer from 1 to 300 seconds.",
+            Some("--max-chars") => {
+                return "--max-chars requires a positive integer; context allows up to 65536.";
+            }
+            Some("--body") => return "Provide --body TEXT.",
+            Some("--body-file") => return "Provide --body-file PATH or --body-file - for stdin.",
+            Some("--to") => return "Provide --to ADDRESS.",
+            Some("--subject") => return "Provide --subject TEXT.",
+            Some("--preset") => {
+                return "Choose --preset readonly, assistant, organizer or operator.";
+            }
+            Some("<ID>") => return "Provide a valid ID from the appropriate message or draft list.",
+            _ => (),
+        }
+    }
     match err.kind() {
         UnknownArgument => "Unknown argument. Check mailwake <command> --help.",
         InvalidSubcommand => "Unknown command. See mailwake --help.",

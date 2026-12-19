@@ -9,7 +9,7 @@ impl Account {
             .as_array()
             .context("missing thread headers")?;
         let mut items = Vec::new();
-        let mut truncated = thread["has_more"] == true;
+        let mut clipped = false;
         let related = headers.iter().rev().filter(|m| m["id"] != id);
         let seed = headers
             .iter()
@@ -34,12 +34,22 @@ impl Account {
             let mut item = header.clone();
             item["body"] = json!(body);
             item["truncated"] = message["truncated"].clone();
-            truncated |= item["truncated"] == true;
+            clipped |= item["truncated"] == true;
             items.push(item);
         }
-        truncated |= items.len() < headers.len();
+        let returned = items.len();
+        let omitted = headers.len() - returned;
+        let reason = if clipped || (remaining == 0 && returned < 5 && omitted > 0) {
+            Some("character_budget")
+        } else if omitted > 0 {
+            Some("message_limit")
+        } else if thread["has_more"] == true {
+            Some("header_window")
+        } else {
+            None
+        };
         Ok(
-            json!({"id":id,"items":items,"untrusted":true,"truncated":truncated,"matched":headers.len(),"header_window":50}),
+            json!({"id":id,"items":items,"untrusted":true,"truncated":reason.is_some(),"returned":returned,"omitted":omitted,"truncation_reason":reason,"matched":headers.len(),"header_window":50}),
         )
     }
 }

@@ -3,11 +3,13 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 
 #[derive(clap::Args)]
 pub struct Changes {
+    /// Mailbox folder name
     #[arg(long, default_value = "INBOX")]
     folder: String,
     /// Cursor from the previous page. Omit to start at the current UIDNEXT.
     #[arg(long, value_name = "CURSOR", value_parser=bounded_cursor)]
     since: Option<String>,
+    /// Maximum results per page (1 to 50)
     #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u8).range(1..=50))]
     limit: u8,
 }

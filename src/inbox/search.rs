@@ -8,24 +8,31 @@ use rmcp::schemars;
 pub struct Search {
     /// Sender or subject substring
     query: Option<String>,
+    /// Filter by sender substring
     #[arg(long)]
     from: Option<String>,
+    /// Filter by subject substring
     #[arg(long)]
     subject: Option<String>,
     /// Inclusive received date (YYYY-MM-DD or e.g. 7d)
     #[arg(long)]
     since: Option<String>,
+    /// Only include unread messages
     #[arg(long)]
     #[serde(default)]
     unread: bool,
+    /// Only include messages with attachments
     #[arg(long)]
     #[serde(default)]
     has_attachment: bool,
+    /// Mailbox folder name
     #[arg(long)]
     folder: Option<String>,
+    /// Maximum results per page (1 to 50)
     #[arg(long)]
     #[schemars(range(min = 1, max = 50))]
     limit: Option<usize>,
+    /// Continue with next_before from the previous page
     #[arg(long)]
     before: Option<String>,
 }

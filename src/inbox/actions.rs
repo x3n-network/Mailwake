@@ -77,6 +77,7 @@ pub enum Relocate {
     /// Move a message to the archive
     Archive {
         id: String,
+        /// Mailbox folder name
         #[arg(long, default_value = "Archive")]
         folder: String,
     },
@@ -85,6 +86,7 @@ pub enum Relocate {
     /// Move only, never permanently delete
     Trash {
         id: String,
+        /// Mailbox folder name
         #[arg(long, default_value = "Trash")]
         folder: String,
     },

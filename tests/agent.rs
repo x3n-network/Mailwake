@@ -94,3 +94,63 @@ fn ids() {
         );
     }
 }
+#[test]
+fn accepts_mentions() {
+    assert_eq!(
+        cli(&["reply", "demo-2", "--body", "@sam"], b"", true)["body"],
+        "@sam"
+    );
+}
+#[test]
+fn budget_accounting() {
+    for (budget, count, reason) in [
+        ("20", 1, json!("character_budget")),
+        ("2000", 3, Value::Null),
+    ] {
+        let v = cli(&["context", "demo-2", "--max-chars", budget], b"", true);
+        assert_eq!(v["returned"], count);
+        assert_eq!(v["omitted"], 3 - count);
+        assert_eq!(v["truncation_reason"], reason);
+        assert_eq!(v["truncated"], count < 3);
+    }
+}
+#[test]
+fn option_help() {
+    let v = cli(&["schema"], b"", true);
+    for c in v["commands"].as_array().unwrap() {
+        for a in c["arguments"].as_array().unwrap() {
+            if a["long"].is_string() {
+                assert!(a["help"].is_string(), "{a}");
+            }
+        }
+    }
+}
+#[test]
+fn safe_usage_hints() {
+    for option in ["--body", "--body-file"] {
+        let err = cli(&["reply", "demo-2", option], b"", false);
+        assert!(err["error"].as_str().unwrap().contains(option), "{err}");
+    }
+    for (cmd, opt) in [
+        ("inbox", "--limit"),
+        ("watch", "--timeout"),
+        ("read", "--max-chars"),
+    ] {
+        let v = cli(&[cmd, opt, "secret-value"], b"", false);
+        assert_eq!(v["code"], "usage");
+        assert!(v["error"].as_str().unwrap().contains(opt));
+        assert!(!v.to_string().contains("secret"));
+    }
+}
+#[test]
+fn registration_help() {
+    let out = Command::new(env!("CARGO_BIN_EXE_mailwake"))
+        .args(["integrate", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("INTEGRATIONS.md")
+    );
+}

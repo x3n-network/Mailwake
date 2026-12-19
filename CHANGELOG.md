@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 preview
+
+- Publish output schemas for all eight MCP tools. Keep draft review and approval in the CLI.
+- Show how many messages a conversation preview omitted and why it was truncated.
+- Accept plain mentions such as `@sam` and give MCP clients text-only input guidance.
+- Add CLI option descriptions, specific hints for invalid arguments and Grok Bot registration guidance in `integrate --help`.
+
 ## 0.2.1 preview
 
 - Require `approve ID --simulate` on demo. Live profiles reject this flag.

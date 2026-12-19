@@ -8,6 +8,9 @@ pub enum Command {
     /// Describe CLI commands and arguments as JSON
     Schema,
     /// Print MCP configuration without loading accounts or editing files
+    #[command(
+        after_help = "Grok Bot: generate grokbot-box on the bot computer (demo only), or grokbot on your desktop. Review shared bot access before adding the JSON in the MCP server editor. See INTEGRATIONS.md. No registration is needed for direct stdio tests."
+    )]
     Integrate {
         #[arg(value_enum)]
         client: Client,

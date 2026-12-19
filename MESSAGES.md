@@ -26,7 +26,9 @@ Without flags, `read` still returns the trimmed decoded text preview (4,000 Unic
 - `--links` adds up to 50 distinct `{url, untrusted: true}` entries from the selected text **before** preview truncation. This scans visible lowercase HTTP(S) URLs up to 2,048 bytes, not hidden HTML targets. Punctuation can affect detection. Links are never opened, resolved or fetched.
 - `--max-chars N` sets a positive body limit after processing, even with `--full`. `truncated` reports only this preview cut, not removed quotes or signatures. To retrieve more, increase the limit or use `--full` without a limit. The existing 5 MiB source message cap still applies.
 
-MCP `read` accepts `id` and optional `clean`, `latest_only`, `strip_signature`, `links`, `max_chars`, `full`. For example, retry a truncated preview with `{"id":"demo-4","full":true}`. MCP `thread` accepts `id` and optional `compact`. Like `thread --compact`, it omits `message_id`, `references` and `in_reply_to` after matching, preserving order, MailWake IDs and untrusted labels. No extra messages or bodies are fetched.
+MCP `read` accepts `id` and optional `clean`, `latest_only`, `strip_signature`, `links`, `max_chars`, `full`. For example, retry a truncated preview with `{"id":"demo-4","full":true}`. MCP `thread` with `id` returns headers. Add `compact: true` to omit `message_id`, `references` and `in_reply_to` after matching, as in CLI `thread --compact`.
+
+For bodies, use MCP `thread` with `{"id":"demo-2","max_chars":2000}` or CLI `mailwake context demo-2 --max-chars 2000`. Do not combine `compact: true` with `max_chars`. The character budget (1 to 65536) covers cleaned text across up to five messages, selected first. `matched` counts related headers found in the search window. `returned` counts included messages and `omitted` counts known matches left out. A clipped body still counts as returned. `truncation_reason` is `character_budget`, `message_limit`, `header_window` or null. The last window may not cover the whole folder.
 
 ## Thread membership
 

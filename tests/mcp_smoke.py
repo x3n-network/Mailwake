@@ -1,5 +1,6 @@
 import asyncio, json, os, subprocess, tempfile
 from pathlib import Path
+from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -14,7 +15,12 @@ async def test(target='grokbot', machine='desktop'):
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             info = (await client.initialize()).server_info
             assert info.name == 'mailwake' and info.version == subprocess.check_output([exe, '--version'],text=True).split()[1]
+            validators = {}
             for t in (await client.list_tools()).tools:
+                assert t.output_schema and t.output_schema['type'] == 'object', t.name
+                Draft202012Validator.check_schema(t.output_schema)
+                validators[t.name] = Draft202012Validator(t.output_schema)
+                assert not validators[t.name].is_valid({})
                 assert t.input_schema.get('additionalProperties') is False, t.name
                 assert t.annotations is not None and t.annotations.read_only_hint == (t.name not in ('draft','reply'))
                 if t.name in ('inbox','search'):
@@ -28,6 +34,7 @@ async def test(target='grokbot', machine='desktop'):
                 assert r.content[0].type == 'text'
                 text = json.loads(r.content[0].text)
                 assert r.structured_content == (dict(items=text) if name=='drafts' else text)
+                validators[name].validate(r.structured_content)
                 return text
             item = (await call('inbox'))['items'][0]
             thread = await call('thread',id=item['id'])
@@ -57,6 +64,8 @@ async def test(target='grokbot', machine='desktop'):
                     assert (await client.call_tool(name,args)).is_error, name
                 except MCPError as err:
                     assert err.error.code == -32602
+            bad = await client.call_tool('reply', dict(id='demo-2', body='-'))
+            assert bad.is_error and bad.content[0].type == 'text' and '--body-file' not in bad.content[0].text
             assert await call('drafts') == []
             assert thread['untrusted']
             for name in ('send','archive','mark_read','move','delete','extract','reject','review'):
@@ -68,6 +77,8 @@ async def test(target='grokbot', machine='desktop'):
                     raise AssertionError(name)
             context = await call('thread',id='demo-4',max_chars=7)
             assert context['items'][0]['body'] == 'Here is'
+            assert (context['returned'],context['omitted'],context['truncation_reason']) == (1,2,'character_budget')
+            assert (await call('draft',to='sam@example.org',subject='Hello',body='@sam'))['body']=='@sam'
             reply = await call('reply',id=item['id'],body='Friday works.')
             assert reply['body']=='Friday works.' and reply['parent']=='4@example.org'
             assert reply['status']=='pending'
