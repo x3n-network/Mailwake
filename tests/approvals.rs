@@ -11,6 +11,117 @@ fn cli(home: &Path, args: &[&str], ok: bool) -> Value {
     serde_json::from_slice(if ok { &r.stdout } else { &r.stderr }).unwrap()
 }
 #[test]
+fn page_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    for _ in 0..26 {
+        cli(h, &["reply", "demo-2", "--body", "test"], true);
+    }
+    assert_eq!(
+        cli(h, &["approvals"], true)["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        25
+    );
+    let first = cli(h, &["approvals", "--limit", "1"], true);
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["next_before"], 26);
+    let rest = cli(h, &["approvals", "--before", "26", "--limit", "50"], true);
+    assert_eq!(rest["items"].as_array().unwrap().len(), 25);
+    assert_eq!(rest["items"][0]["id"], 25);
+    assert!(rest["next_before"].is_null());
+    for invalid in ["0", "51"] {
+        cli(h, &["approvals", "--limit", invalid], false);
+    }
+}
+#[test]
+fn legacy_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    cli(h, &["reply", "demo-2", "--body", "test"], true);
+    let c = rusqlite::Connection::open(h.join("queue.sqlite3")).unwrap();
+    c.execute("UPDATE drafts SET expires=NULL", []).unwrap();
+    let q = cli(h, &["approvals"], true);
+    assert_eq!(q["items"][0]["deadline_label"], "Legacy draft: no deadline");
+    assert!(q["items"][0]["expires_at"].is_null());
+    assert!(cli(h, &["drafts"], true)[0].get("deadline_label").is_none());
+    assert!(
+        cli(h, &["review", "1"], true)
+            .get("deadline_label")
+            .is_none()
+    );
+}
+#[test]
+fn expired_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    cli(h, &["reply", "demo-2", "--body", "test"], true);
+    let c = rusqlite::Connection::open(h.join("queue.sqlite3")).unwrap();
+    c.execute("UPDATE drafts SET expires=CURRENT_TIMESTAMP", [])
+        .unwrap();
+    for args in [
+        &["edit", "1", "--revision", "1", "--body", "late"][..],
+        &["reject", "1"],
+    ] {
+        let err = cli(h, args, false);
+        assert_eq!(err["code"], "draft_expired");
+        assert!(err.get("current_revision").is_none());
+    }
+    c.execute("UPDATE drafts SET sender='other@example.org'", [])
+        .unwrap();
+    assert_eq!(cli(h, &["reject", "1"], false)["code"], "draft_not_pending");
+}
+#[test]
+fn changed_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    cli(h, &["reply", "demo-2", "--body", "test"], true);
+    let c = rusqlite::Connection::open(h.join("queue.sqlite3")).unwrap();
+    cli(h, &["edit", "1", "--revision", "1", "--body", "new"], true);
+    for args in [
+        &["edit", "1", "--revision", "1", "--body", "stale"][..],
+        &["reject", "1", "--revision", "1"],
+    ] {
+        let err = cli(h, args, false);
+        assert_eq!(err["code"], "draft_changed");
+        assert_eq!(err["current_revision"], 2);
+        assert!(err["error"].as_str().unwrap().contains("review 1"));
+    }
+    assert_eq!(cli(h, &["review", "1"], true)["body"], "new");
+    c.execute("UPDATE drafts SET profile='other'", []).unwrap();
+    let err = cli(h, &["reject", "1", "--revision", "1"], false);
+    assert_eq!(err["code"], "draft_not_pending");
+    assert!(err.get("current_revision").is_none());
+}
+#[test]
+fn history_milliseconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    cli(h, &["reply", "demo-2", "--body", "test"], true);
+    let c = rusqlite::Connection::open(h.join("queue.sqlite3")).unwrap();
+    cli(h, &["edit", "1", "--revision", "1", "--body", "new"], true);
+    let stored: String = c
+        .query_row("SELECT superseded FROM draft_history", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored.len(), 23);
+    let at = cli(h, &["history", "1"], true)["items"][1]["superseded_at"].clone();
+    assert_eq!(at, format!("{}Z", stored.replace(' ', "T")));
+    assert_eq!(
+        cli(h, &["review", "1", "--revision", "1"], true)["superseded_at"],
+        at
+    );
+    c.execute(
+        "UPDATE draft_history SET superseded='2025-02-03 04:05:06'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        cli(h, &["history", "1"], true)["items"][1]["superseded_at"],
+        "2025-02-03T04:05:06Z"
+    );
+}
+#[test]
 fn revise() {
     let dir = tempfile::tempdir().unwrap();
     let h = &dir.path().join("private");

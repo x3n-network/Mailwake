@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 preview
+
+- MCP schemas describe draft CC and attachment metadata, reply headers and attachment search results. Both thread formats have self-contained schemas.
+- Invalid MCP arguments get concise guidance without quoting private input.
+- `approvals --limit` accepts 1 to 50 entries and defaults to 25. The inbox identifies older drafts without deadlines.
+- Expired drafts report `draft_expired`. Revision conflicts include the current revision. New history entries use millisecond precision.
+- Native ZIPs include `CHANGELOG.md`.
+
 ## 0.3.0 preview
 
 - `approvals` lists pending drafts. Use `edit` to revise the subject or body and `history` to find earlier versions for `review`.

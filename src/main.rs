@@ -294,6 +294,9 @@ enum Action {
     Drafts,
     /// Show pending drafts awaiting human review, newest first
     Approvals {
+        /// Pending drafts per page (1–50)
+        #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: u8,
         /// Continue below this draft ID
         #[arg(long)]
         before: Option<i64>,
@@ -520,7 +523,7 @@ impl Account {
                 attach,
             } => self.forward(&id, to, body.read(true)?, attach),
             Action::Drafts => self.drafts(None),
-            Action::Approvals { before } => self.approvals(before),
+            Action::Approvals { before, limit } => self.approvals(before, limit),
             Action::Review { id, revision } => self.review(id, revision),
             Action::History { id, before } => self.history(id, before),
             Action::Edit {
@@ -698,8 +701,9 @@ fn error_code(message: &str) -> &'static str {
         "recipient denied" => "recipient_denied",
         "IMAP login check failed" | "read-only check failed" => "imap_check_failed",
         "draft not found" => "draft_not_found",
-        "draft changed; review again" => "draft_changed",
+
         "revision not found" => "revision_not_found",
+        "draft expired" => "draft_expired",
         "no pending draft" => "draft_not_pending",
         "SMTP outcome uncertain; verify before retrying" => "submission_uncertain",
         "SMTP accepted; local status update failed, do not retry"
@@ -769,10 +773,13 @@ fn main() {
         Ok(v) if compact => println!("{v}"),
         Ok(v) => println!("{v:#}"),
         Err(e) => {
-            eprintln!(
-                "{}",
-                json!({"error":e.to_string(),"code":error_code(&e.to_string()),"retryable":false})
-            );
+            let message = e.to_string();
+            let error = if let Some(changed) = e.downcast_ref::<drafts::DraftChanged>() {
+                json!({"error":message,"code":"draft_changed","current_revision":changed.current_revision,"retryable":false})
+            } else {
+                json!({"error":message,"code":error_code(&message),"retryable":false})
+            };
+            eprintln!("{error}");
             std::process::exit(1)
         }
     }

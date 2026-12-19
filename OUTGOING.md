@@ -18,7 +18,7 @@ All four compose commands create local pending drafts. Repeat `--attach PATH` fo
 
 ## Human approval inbox
 
-Run `mailwake approvals` for the newest 25 pending drafts. Pass `--before` the `next_before` ID for older ones. `drafts` still includes completed decisions. These examples assume draft 12 at revision 1:
+Run `mailwake approvals` for the newest 25 pending drafts by default. Use `--limit N` (1–50) to change the page size. Pass `--before` the `next_before` ID for older ones. `drafts` still includes completed decisions. These examples assume draft 12 at revision 1:
 
 ```sh
 mailwake review 12
@@ -29,11 +29,11 @@ mailwake review 12
 mailwake reject 12 --revision 2
 ```
 
-`edit` accepts `--subject`, `--body` or `--body-file` and requires the current revision. It preserves recipients, parent and stored attachment bytes. `history` lists up to 25 revisions; use `--before` with its next cursor. Prior subjects and bodies remain on disk in **unencrypted** SQLite. Expiration and rejection prevent sending; neither erases data.
+`edit` accepts `--subject`, `--body` or `--body-file` and requires the current revision. It preserves recipients, parent and stored attachment bytes. `history` lists up to 25 revisions; use `--before` with its next cursor. New `superseded_at` timestamps include milliseconds in UTC. Older entries retain second precision. Use revision numbers for ordering, since timestamps can tie. Prior subjects and bodies remain on disk in **unencrypted** SQLite. Expiration and rejection prevent sending; neither erases data.
 
-New drafts expire seven days after creation in UTC. Editing does not extend the deadline. MailWake records expiration on queue access and checks the deadline again when claiming a decision. A submission already claimed can finish after the deadline. Pre-upgrade drafts start at revision 1 with `expires_at: null` and no automatic deadline. Use only the new binary with the upgraded queue; older clients do not enforce expiration.
+New drafts expire seven days after creation in UTC. Editing does not extend the deadline. MailWake records expiration on queue access and checks the deadline again when claiming a decision. A submission already claimed can finish after the deadline. Pre-upgrade drafts start at revision 1 with `expires_at: null` and no automatic deadline. Only `approvals` labels these rows with `deadline_label: "Legacy draft: no deadline"`. An edit or decision on an expired draft returns `draft_expired`. Use only the new binary with the upgraded queue; older clients do not enforce expiration.
 
-Pass `--revision N` to `approve` or `reject` to require a particular version. Without it the command selects the current version. Live approval still requires terminal confirmation. If the draft changes during confirmation, review it again. MCP cannot list the approval inbox, inspect earlier versions, edit or decide.
+Pass `--revision N` to `approve` or `reject` to require a particular version. Without it the command selects the current version. Live approval still requires terminal confirmation. On `draft_changed`, read the numeric `current_revision` and run `mailwake review ID` with the same profile before retrying. MCP cannot list the approval inbox, inspect earlier versions, edit or decide.
 
 `reply` targets From. `reply-all` starts with Reply-To if present, otherwise From, then original To and Cc. It removes the profile address and duplicates case-insensitively, not aliases. The first remaining address becomes To and the rest visible Cc (50 total maximum). It never adds Bcc. Check for unexpected addresses, lists and aliases. `forward` includes the source text and selected header details, not original attachments or HTML formatting. Attach any desired files explicitly. The completed body must fit 65,536 bytes.
 

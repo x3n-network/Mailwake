@@ -1,8 +1,32 @@
-import asyncio, json, os, subprocess, tempfile
+import asyncio, hashlib, json, os, subprocess, tempfile
 from pathlib import Path
 from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+def check_output(schema, value, path):
+    validator = Draft202012Validator(schema)
+    validator.validate(value)
+    if isinstance(value, dict):
+        assert schema['type'] == 'object', path
+        missing = value.keys() - schema['properties'].keys()
+        assert not missing, (path, missing)
+        assert not validator.is_valid({**value, 'undeclared': True}), path
+        if path == 'thread':
+            assert 'oneOf' in schema
+        if 'oneOf' in schema:
+            branches = schema['oneOf']
+            assert len(branches) == 2
+            branch, = [b for b in branches if Draft202012Validator(b).is_valid(value)]
+            for key in value.keys() - {'next_before'}:
+                assert key in branch['required'], (path, key)
+            check_output(branch, value, path + '.branch')
+        for key, child in value.items():
+            check_output(schema['properties'][key], child, f'{path}.{key}')
+    elif isinstance(value, list):
+        for i, child in enumerate(value):
+            check_output(schema['items'], child, f'{path}[{i}]')
+
 
 async def test(target='grokbot', machine='desktop'):
     with tempfile.TemporaryDirectory() as d:
@@ -34,15 +58,24 @@ async def test(target='grokbot', machine='desktop'):
                 assert r.content[0].type == 'text'
                 text = json.loads(r.content[0].text)
                 assert r.structured_content == (dict(items=text) if name=='drafts' else text)
-                validators[name].validate(r.structured_content)
+                check_output(validators[name].schema, r.structured_content, name)
                 return text
-            item = (await call('inbox'))['items'][0]
+            item = (await call('inbox', limit=1))['items'][0]
             thread = await call('thread',id=item['id'])
             assert thread['items'][0] == (await call('search',query='launch'))['items'][0]
             assert thread['items'][-1] == item
             page = await call('search', subject='schedule', has_attachment=True)
             assert [m['id'] for m in page['items']] == ['demo-4']
-            view = await call('read', id='demo-4', clean=True, latest_only=True, max_chars=4)
+            assert (page['partial'], page['scanned'], page['skipped']) == (False, 2, 0)
+            for field in ('partial', 'scanned', 'skipped'):
+                assert not validators['search'].is_valid({**page, field: 'bad'}), field
+            view = await call('read', id='demo-4', clean=True, latest_only=True, max_chars=4, links=True)
+            assert 'links' in view
+            check_output(validators['read'].schema, {**view, 'links': [
+                {'url': 'https://example.org/', 'untrusted': True}
+            ]}, 'read')
+            for field in ('references', 'in_reply_to'):
+                assert not validators['read'].is_valid({**view, field: [1]}), field
             assert view['untrusted'] and view['truncated'] and len(view['body']) == 4
             compact = await call('thread', id='demo-4', compact=True)
             assert [m['id'] for m in compact['items']] == [m['id'] for m in thread['items']]
@@ -101,6 +134,27 @@ async def test(target='grokbot', machine='desktop'):
             else:
                 raise AssertionError('Approval must not exist on MCP')
             assert (await call('drafts'))[0]['status'] == 'pending'
+            # Only the CLI gets the attachment path. Inspect the persisted summary via MCP.
+            source = Path(d) / 'note.txt'
+            source.write_bytes(b'abc')
+            receipt = json.loads(subprocess.check_output([
+                exe, '--profile', 'demo', 'reply-all', 'demo-4', '--body', 'See note.',
+                '--attach', source, '--json'
+            ], env={**os.environ, 'MAILWAKE_HOME': d}, timeout=15))
+            source.unlink()
+            for name in ('draft', 'reply'):
+                check_output(validators[name].schema, receipt, name)
+            summary = (await call('drafts'))[0]
+            assert summary == {k: v for k, v in receipt.items() if k not in ('body', 'parent')}
+            assert summary['cc'] == ['team@example.org']
+            assert summary['attachments'] == [dict(filename='note.txt', size=3,
+                                                   sha256=hashlib.sha256(b'abc').hexdigest())]
+            assert not validators['drafts'].is_valid({'items': [receipt]})
+            assert not validators['drafts'].is_valid({'items': [{**summary, 'cc': [1]}]})
+            for key in ('filename', 'size', 'sha256'):
+                metadata = summary['attachments'][0].copy()
+                del metadata[key]
+                assert not validators['drafts'].is_valid({'items': [{**summary, 'attachments': [metadata]}]})
             print('demo read, search, reply, persistence and approval denial OK')
 
 asyncio.run(test())

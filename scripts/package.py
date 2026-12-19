@@ -50,7 +50,7 @@ expected = smoke(binary)
 if expected != smoke(Path('target/debug') / exe):
     raise SystemExit('Debug and release disagree')
 files = {exe: binary}
-for name in ('LICENSE', 'README.md', 'SECURITY.md', 'OAUTH.md', 'MESSAGES.md', 'ACCOUNTS.md', 'MAILBOX.md', 'OUTGOING.md', 'INTEGRATIONS.md', 'MONITOR.md', 'assets/mailwake.svg', 'fixtures/checklist.eml', 'skills/mailwake/SKILL.md'):
+for name in ('LICENSE', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'OAUTH.md', 'MESSAGES.md', 'ACCOUNTS.md', 'MAILBOX.md', 'OUTGOING.md', 'INTEGRATIONS.md', 'MONITOR.md', 'assets/mailwake.svg', 'fixtures/checklist.eml', 'skills/mailwake/SKILL.md'):
     files[name] = Path(name)
 archive = Path('dist') / f'mailwake-{version}-{os_name}-{arch}.zip'
 if archive.parent.is_symlink():
@@ -65,6 +65,8 @@ with ZipFile(archive, 'x') as z:
         info.external_attr = (0o100755 if name == exe else 0o100644) << 16
         z.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
 with ZipFile(archive) as z:
+    if 'CHANGELOG.md' not in z.namelist():
+        raise SystemExit('Missing release history')
     if z.namelist() != list(files) or any(z.read(n) != p.read_bytes() for n, p in files.items()):
         raise SystemExit('Archive check failed')
     with tempfile.TemporaryDirectory() as d:

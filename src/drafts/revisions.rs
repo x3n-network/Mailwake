@@ -18,10 +18,14 @@ impl Account {
         };
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (data,current):(String,i64)=tx.query_row(
-            "SELECT data,revision FROM drafts WHERE id=? AND profile=? AND sender=? AND status='pending'",
-            params![id,self.name,self.email],|r|Ok((r.get(0)?,r.get(1)?))).context("no pending draft")?;
-        ensure!(revision == current, "draft changed; review again");
+        let (data, current, _) = self.pending_draft(&tx, id)?;
+        ensure!(
+            revision == current,
+            DraftChanged {
+                id,
+                current_revision: current
+            }
+        );
         let mut d: Draft = serde_json::from_str(&data)?;
         ensure!(
             subject.as_ref().is_some_and(|s| s != &d.subject)
@@ -29,7 +33,7 @@ impl Account {
             "provide a changed subject or body"
         );
         tx.execute(
-            "INSERT INTO draft_history(draft_id,revision,subject,body) VALUES(?,?,?,?)",
+            "INSERT INTO draft_history(draft_id,revision,subject,body,superseded) VALUES(?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))",
             params![id, revision, d.subject, d.body],
         )?;
         if let Some(s) = subject {
@@ -39,19 +43,22 @@ impl Account {
             d.body = b;
         }
         d.message(self)?;
-        ensure!(tx.execute("UPDATE drafts SET data=?,revision=revision+1 WHERE id=? AND profile=? AND sender=? AND revision=? AND status='pending' AND (expires IS NULL OR expires>CURRENT_TIMESTAMP)",params![serde_json::to_string(&d)?,id,self.name,self.email,revision])?==1,"draft changed; review again");
-        let receipt = self.queue(&tx, Some(id), false, None)?;
+        if tx.execute("UPDATE drafts SET data=?,revision=revision+1 WHERE id=? AND profile=? AND sender=? AND revision=? AND status='pending' AND (expires IS NULL OR expires>CURRENT_TIMESTAMP)",params![serde_json::to_string(&d)?,id,self.name,self.email,revision])? == 0 {
+            let (_,current_revision,_) = self.pending_draft(&tx,id)?;
+            return Err(DraftChanged {id,current_revision}.into());
+        }
+        let receipt = self.queue(&tx, Some(id), None, None)?;
         tx.commit()?;
         Ok(receipt)
     }
     pub fn review(&self, id: i64, revision: Option<i64>) -> Result<Value> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        let mut v = self.queue(&tx, Some(id), false, None)?;
+        let mut v = self.queue(&tx, Some(id), None, None)?;
         if let Some(n) = revision
             && v["revision"] != n
         {
-            let (subject,body,until):(String,String,String)=tx.query_row("SELECT subject,body,strftime('%Y-%m-%dT%H:%M:%SZ',superseded) FROM draft_history WHERE draft_id=? AND revision=?",params![id,n],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("revision not found")?;
+            let (subject,body,until):(String,String,String)=tx.query_row("SELECT subject,body,replace(superseded,' ','T') || 'Z' FROM draft_history WHERE draft_id=? AND revision=?",params![id,n],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("revision not found")?;
             v["subject"] = json!(subject);
             v["body"] = json!(body);
             v["status"] = json!("superseded");
@@ -63,9 +70,9 @@ impl Account {
     pub fn history(&self, id: i64, before: Option<i64>) -> Result<Value> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        let v = self.queue(&tx, Some(id), false, None)?;
+        let v = self.queue(&tx, Some(id), None, None)?;
         let mut stmt=tx.prepare("SELECT revision,json_extract(data,'$.subject'),status,NULL FROM drafts WHERE id=?1 AND (?2 IS NULL OR revision<?2)
-            UNION ALL SELECT revision,subject,'superseded',strftime('%Y-%m-%dT%H:%M:%SZ',superseded) FROM draft_history WHERE draft_id=?1 AND (?2 IS NULL OR revision<?2) ORDER BY revision DESC LIMIT 26")?;
+            UNION ALL SELECT revision,subject,'superseded',replace(superseded,' ','T') || 'Z' FROM draft_history WHERE draft_id=?1 AND (?2 IS NULL OR revision<?2) ORDER BY revision DESC LIMIT 26")?;
         let mut items=stmt.query_map(params![id,before],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"subject":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"superseded_at":r.get::<_,Option<String>>(3)?,"untrusted":true})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let more = items.len() > 25;
         items.truncate(25);
