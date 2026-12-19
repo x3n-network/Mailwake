@@ -11,34 +11,65 @@ pub(super) struct Vault(Option<LessSafeKey>);
 
 impl Account {
     pub fn vault(&self, enable: bool) -> Result<Value> {
-        let (db, vault) = self.db(enable)?;
-        let enabled = vault.0.is_some();
-        let mut pending = enabled
-            && db.query_row(
-                "SELECT cleanup_pending FROM queue_vault WHERE version=1",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?;
-        if enable && pending {
+        if !enable {
+            return self.vault_status();
+        }
+        let (db, _) = self.db(true)?;
+        if cleanup_pending(&db)? {
             // SQLite can retain old text in page slack even with secure_delete.
             // VACUUM cannot run in the migration transaction. Persist the need
             // for cleanup until both the rebuild and marker update succeed.
             db.execute_batch("VACUUM; UPDATE queue_vault SET cleanup_pending=0 WHERE version=1;")
                 .context("vault encrypted; cleanup pending, stop clients, check free space and rerun vault enable with the same key")?;
-            pending = false;
         }
-        Ok(json!({"enabled":enabled,"scope":"queue","cleanup_pending":pending}))
+        Ok(status(true, false, false))
+    }
+
+    // Do not run queue migrations or expire drafts during inspection.
+    fn vault_status(&self) -> Result<Value> {
+        ensure!(self.write, "profile is read-only");
+        let path = accounts::private_dir("")?.join("queue.sqlite3");
+        if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(status(false, false, false));
+        }
+        let mut db = accounts::private_reader(&path)?;
+        let tx = db.transaction()?;
+        if !Vault::exists(&tx)? {
+            return Ok(status(false, false, false));
+        }
+        let locked = std::env::var_os("MAILWAKE_VAULT_KEY").is_none();
+        if !locked {
+            Vault::load(&tx, false)?;
+        }
+        Ok(status(true, locked, cleanup_pending(&tx)?))
     }
 }
 
+fn cleanup_pending(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT cleanup_pending FROM queue_vault WHERE version=1",
+        [],
+        |r| r.get(0),
+    )
+    .context("invalid vault metadata")
+}
+
+fn status(enabled: bool, locked: bool, pending: bool) -> Value {
+    json!({"enabled":enabled,"locked":locked,"scope":"queue","cleanup_pending":pending})
+}
+
 impl Vault {
-    // Caller holds BEGIN IMMEDIATE through schema changes, migration and verification.
-    pub(super) fn load(c: &Connection, enable: bool) -> Result<Self> {
+    fn exists(c: &Connection) -> Result<bool> {
         let (exists,guards):(bool,i64)=c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='queue_vault'), count(*) FROM sqlite_schema WHERE type='trigger' AND name GLOB 'vault_guard_*'",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
         ensure!(
             guards == if exists { 4 } else { 0 },
             "incomplete vault schema"
         );
+        Ok(exists)
+    }
+    // Enabling requires BEGIN IMMEDIATE through schema changes and migration.
+    pub(super) fn load(c: &Connection, enable: bool) -> Result<Self> {
+        let exists = Self::exists(c)?;
         if !exists && !enable {
             return Ok(Self(None));
         }

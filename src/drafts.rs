@@ -12,6 +12,21 @@ use lettre::Message;
 use rusqlite::{Connection, params};
 use snapshot::Snapshot;
 
+pub(crate) const INVALID_REVISION: &str =
+    "revision must be between 1 and the current draft revision; review the draft before retrying";
+
+fn check_revision(id: i64, expected: i64, current_revision: i64) -> Result<()> {
+    ensure!((1..=current_revision).contains(&expected), INVALID_REVISION);
+    ensure!(
+        expected == current_revision,
+        DraftChanged {
+            id,
+            current_revision
+        }
+    );
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(crate) struct DraftChanged {
     id: i64,
@@ -239,13 +254,9 @@ impl Account {
         }
         let (c, vault) = self.db(false)?;
         let (data, revision, expires) = self.pending_draft(&c, id)?;
-        ensure!(
-            expected.is_none_or(|n| n == revision),
-            DraftChanged {
-                id,
-                current_revision: revision
-            }
-        );
+        if let Some(n) = expected {
+            check_revision(id, n, revision)?;
+        }
         let draft = vault.row(self, id, revision).draft(data.clone())?;
         let msg = draft.message(self)?;
         let wire = msg.formatted();

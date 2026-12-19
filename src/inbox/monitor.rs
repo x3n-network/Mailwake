@@ -10,7 +10,7 @@ pub struct Changes {
     #[arg(long, value_name = "CURSOR", value_parser=bounded_cursor)]
     since: Option<String>,
     /// Maximum results per page (1 to 50)
-    #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u8).range(1..=50))]
+    #[arg(long, allow_negative_numbers=true, default_value_t=10, value_parser=clap::value_parser!(u8).range(1..=50))]
     limit: u8,
 }
 

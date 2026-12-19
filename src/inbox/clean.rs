@@ -20,7 +20,7 @@ pub struct ReadView {
     #[serde(default)]
     pub clean: bool,
     /// Limit body characters after processing (positive, default 4000).
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     pub max_chars: Option<std::num::NonZeroUsize>,
 }
 

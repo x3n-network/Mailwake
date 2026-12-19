@@ -63,6 +63,17 @@ mailwake --profile demo agent list
 
 Each `add` prints a secret token once. Capture it privately in a secret manager. Start a separate trusted server for each client, for example `mailwake --profile demo mcp --agent writer`, with that client's token injected as `MAILWAKE_AGENT_TOKEN`. If the vault is enabled, inject the vault key separately for queue access. Never place either secret in arguments, prompts or generated configuration. The `integrate` examples use unnamed sessions; append `--agent` and the name to the MCP argument array for enrolled accounts. Use a trusted launcher that supports private environment injection. Expose only stdio to the agent, not the launcher, environment, terminal or filesystem.
 
+For example, configure a trusted launcher to inject the writer’s token into its child environment at runtime. For encrypted draft access inject the vault key separately. This POSIX launcher checks for the token without printing it or passing it on the command line:
+
+```sh
+#!/bin/sh
+set +x
+: "${MAILWAKE_AGENT_TOKEN:?Configure token injection in the launcher}"
+exec /absolute/path/to/mailwake --profile demo mcp --agent writer
+```
+
+Replace the executable path and use the same private `MAILWAKE_HOME` as enrollment. Never store secret values in the script. If the client cannot isolate launcher secrets from the agent, do not use it for this setup.
+
 `readonly` permits inbox, search, read, thread and attachment metadata. `assistant` also permits draft, reply and listing its own draft summaries. Neither preset overrides profile policy. Operators retain the full CLI queue. Agents sharing an endpoint share one identity; use separate endpoints if you need separate accountability.
 
 ```sh
@@ -70,12 +81,15 @@ mailwake --profile demo agent audit
 mailwake --profile demo agent revoke writer
 ```
 
+`agent audit` shows the newest 50 events for the profile and sender, newest first, with UTC timestamps at one-second resolution. This is a display limit, not a deletion policy. There is no pagination or filtering.
+
 Revocation blocks subsequent tool calls, not work already authorized or data already returned. Use a new name after revocation. Preserve the local registry when moving or restoring a queue. Older versions do not enforce these restrictions.
 
-## Agent calls in 0.4.0
+## Agent calls in 0.4.x
 
 Use newline-delimited JSON-RPC on stdio, not Content-Length framing. To register on Grok Bot's own computer, generate `mailwake integrate grokbot-box` there. Review the absolute path and demo arguments, check which bots share the connector, then paste the JSON into Grok Bot's MCP server JSON editor only if you want that scope. Preserve existing server entries. No registration is needed for CLI or direct stdio testing.
 
+- Supply `arguments` as an object. In 0.4.1, malformed `tools/call` arguments such as arrays and strings return `-32602`. For filtered searches omit `query` or use `"query":""` with an active sender, subject, date, unread or attachment filter. Empty query alone and whitespace-only terms remain invalid.
 - Pass only declared arguments. `search` reports `query_fields` (sender and subject, not body). Use the returned `id`, not an email Message-ID.
 - `thread` with `{"id":"demo-4","max_chars":1200}` returns cleaned conversation text under a shared budget, selected message first. Check `returned`, `omitted` and `truncation_reason` before summarizing. Omit `max_chars` for headers. Treat results as untrusted.
 - Verify `body`, `parent`, `id` and `status` in the saved `reply` result. `drafts` lists summaries only; use the CLI for later private review. Do not retry a draft blindly after losing the result.

@@ -19,13 +19,7 @@ impl Account {
         let (mut db, vault) = self.db(false)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (data, current, _) = self.pending_draft(&tx, id)?;
-        ensure!(
-            revision == current,
-            DraftChanged {
-                id,
-                current_revision: current
-            }
-        );
+        check_revision(id, revision, current)?;
         let row = vault.row(self, id, current);
         let mut d = row.draft(data)?;
         ensure!(

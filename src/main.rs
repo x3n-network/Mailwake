@@ -152,7 +152,7 @@ enum Action {
         /// Folder name as shown by folders
         folder: String,
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true, value_parser = page_limit)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -164,7 +164,7 @@ enum Action {
         #[arg(long, default_value = "INBOX")]
         folder: String,
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true, value_parser = page_limit)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -173,7 +173,7 @@ enum Action {
     /// List newest messages without marking them read
     Inbox {
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true, value_parser = page_limit)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -182,7 +182,7 @@ enum Action {
     /// List unread inbox messages
     Unread {
         /// Maximum results per page (1 to 50)
-        #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
+        #[arg(long, default_value_t = 10, allow_negative_numbers = true, value_parser = page_limit)]
         limit: usize,
         /// Continue with next_before from the previous page
         #[arg(long)]
@@ -208,7 +208,7 @@ enum Action {
         /// MailWake message ID to show first
         id: String,
         /// Shared character budget for message bodies (1 to 65536)
-        #[arg(long,default_value_t=4000,value_parser=clap::value_parser!(u32).range(1..=65536))]
+        #[arg(long,allow_negative_numbers=true,default_value_t=4000,value_parser=clap::value_parser!(u32).range(1..=65536))]
         max_chars: u32,
     },
     /// Related same-folder headers in arrival order
@@ -720,6 +720,13 @@ fn execute(cli: Cli) -> Result<Value> {
     let account = Account::load(cli.profile)?;
     account.run(cli.command)
 }
+fn page_limit(raw: &str) -> Result<usize, &'static str> {
+    raw.parse()
+        .ok()
+        .filter(|n| (1..=50).contains(n))
+        .ok_or("limit must be 1..50")
+}
+
 fn error_code(message: &str) -> &'static str {
     // Only map fixed top-level errors. A nested timeout must never obscure
     // whether a message was already submitted to SMTP.
@@ -733,6 +740,7 @@ fn error_code(message: &str) -> &'static str {
         "IMAP login check failed" | "read-only check failed" => "imap_check_failed",
         "draft not found" => "draft_not_found",
 
+        drafts::INVALID_REVISION => "invalid_revision",
         "revision not found" => "revision_not_found",
         "draft expired" => "draft_expired",
         "no pending draft" => "draft_not_pending",

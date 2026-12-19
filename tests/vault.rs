@@ -44,6 +44,31 @@ const NEW: &[&str] = &[
     "private-content",
 ];
 #[test]
+fn status_only_reads_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().join("private");
+    let path = h.join("queue.sqlite3");
+    assert_eq!(cli(h, None, STATUS, true)["locked"], false);
+    assert!(!path.exists());
+    cli(h, None, NEW, true);
+    let key = secret();
+    cli(h, Some(&key), ENABLE, true);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE queue_vault SET cleanup_pending=1; UPDATE drafts SET expires='2000-01-01';",
+        )
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(
+        cli(h, None, STATUS, true),
+        serde_json::json!({"enabled":true,"locked":true,"scope":"queue","cleanup_pending":true})
+    );
+    assert_eq!(cli(h, Some(&key), STATUS, true)["locked"], false);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    cli(h, None, &["review", "1"], false);
+}
+#[test]
 fn empty_queue_still_requires_correct_key() {
     let tmp = tempfile::tempdir().unwrap();
     let h = &tmp.path().join("private");
@@ -54,7 +79,10 @@ fn empty_queue_still_requires_correct_key() {
     cli(h, Some(&key[..40]), ENABLE, false);
     assert_eq!(cli(h, Some(&key), ENABLE, true)["enabled"], true);
     for bad in [None, Some(other.as_str()), Some(&key[..40])] {
-        for cmd in [STATUS, ENABLE, NEW, &["drafts"]] {
+        if bad.is_some() {
+            cli(h, bad, STATUS, false);
+        }
+        for cmd in [ENABLE, NEW, &["drafts"]] {
             cli(h, bad, cmd, false);
         }
     }

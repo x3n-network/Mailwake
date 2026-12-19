@@ -130,6 +130,44 @@ fn schema_argument_help() {
     }
 }
 #[test]
+fn negative_budget() {
+    for cmd in ["read", "context"] {
+        let v = cli(&[cmd, "demo-4", "--max-chars", "-5"], b"", false);
+        assert_eq!(v["code"], "usage");
+        assert!(v["error"].as_str().unwrap().contains("--max-chars"));
+    }
+}
+#[test]
+fn uniform_page_limits() {
+    for cmd in [
+        "inbox",
+        "unread",
+        "digest",
+        "search",
+        "changes",
+        "watch",
+        "approvals",
+        "browse",
+    ] {
+        for n in ["0", "51", "-1"] {
+            let mut args = vec![cmd];
+            if cmd == "watch" {
+                args.push("--once");
+            }
+            if cmd == "browse" {
+                args.push("INBOX");
+            }
+            args.extend(["--limit", n]);
+            let v = cli(&args, b"", false);
+            assert_eq!(v["code"], "usage", "{cmd}");
+            assert_eq!(
+                v["error"], "--limit requires an integer from 1 to 50.",
+                "{cmd}"
+            );
+        }
+    }
+}
+#[test]
 fn safe_usage_hints() {
     for option in ["--body", "--body-file"] {
         let err = cli(&["reply", "demo-2", option], b"", false);

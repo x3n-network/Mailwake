@@ -69,6 +69,26 @@ fn private_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn private_reader(path: &Path) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let meta = path.symlink_metadata()?;
+    ensure!(meta.is_file(), "expected private database file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            meta.nlink() == 1 && meta.mode() & 0o077 == 0,
+            "expected private database file"
+        );
+    }
+    let c = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    c.busy_timeout(std::time::Duration::from_secs(2))?;
+    Ok(c)
+}
+
 pub(super) fn private_connection(path: &Path) -> Result<Connection> {
     use rusqlite::OpenFlags;
     #[cfg(unix)]

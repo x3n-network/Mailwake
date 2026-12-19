@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 preview
+
+- Inspect vault lock and cleanup state without a key or queue updates. A supplied key must still verify for an encrypted queue.
+- Return `-32602` for malformed MCP tool arguments and accept an empty search query alongside active filters.
+- Report invalid page limits and negative character budgets as usage errors. Distinguish zero and future expected revisions (`invalid_revision`) from stale revisions (`draft_changed`).
+- Clarify named-agent launch, audit limits and local storage paths. No new MCP tools or permissions.
+
 ## 0.4.0 preview
 
 - Opt in to authenticated encryption for draft content, attachment snapshots and revision text. Queue metadata and audit records remain readable.

@@ -77,7 +77,7 @@ Use `read ID` with the exact returned ID. Reads use IMAP EXAMINE and PEEK. Defau
 
 ## Privacy controls
 
-`mailwake vault status` reports whether draft content encryption is enabled. Encryption is opt-in and covers the whole local queue, not just one profile. Back up the queue and the key separately before migrating. See [Security](SECURITY.md) for key requirements and limits.
+`mailwake vault status` reports whether draft content encryption is enabled. Starting in 0.4.1, an encrypted queue reports `locked: true` when the key is unset. Encryption is opt-in and covers the whole local queue, not just one profile. Back up the queue and the key separately before migrating. See [Security](SECURITY.md) for key requirements and limits.
 
 For clients with isolated stdio access, you can require a named agent and restrict its permissions. Read [agent setup](INTEGRATIONS.md#named-agents) first. Adding the first agent disables anonymous tool calls for that account.
 

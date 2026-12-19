@@ -29,7 +29,7 @@ pub struct Search {
     #[arg(long)]
     folder: Option<String>,
     /// Maximum results per page (1 to 50)
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true, value_parser = crate::page_limit)]
     #[schemars(range(min = 1, max = 50))]
     limit: Option<usize>,
     /// Continue with next_before from the previous page
@@ -138,6 +138,9 @@ impl Account {
             limit,
             before,
         } = input;
+        let filtered =
+            has_attachment || unread || from.is_some() || subject.is_some() || since.is_some();
+        let query = query.filter(|q| !filtered || !q.is_empty());
         for term in [&query, &from, &subject].into_iter().flatten() {
             ensure!(
                 !term.trim().is_empty()

@@ -73,6 +73,21 @@ fn expired_refusal() {
     assert_eq!(cli(h, &["reject", "1"], false)["code"], "draft_not_pending");
 }
 #[test]
+fn impossible_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = &dir.path().join("private");
+    let draft = cli(h, &["reply", "demo-2", "--body", "original"], true);
+    for n in ["0", "99"] {
+        for args in [
+            &["edit", "1", "--revision", n, "--body", "new"][..],
+            &["reject", "1", "--revision", n],
+        ] {
+            assert_eq!(cli(h, args, false)["code"], "invalid_revision");
+        }
+    }
+    assert_eq!(cli(h, &["review", "1"], true), draft);
+}
+#[test]
 fn changed_revision() {
     let dir = tempfile::tempdir().unwrap();
     let h = &dir.path().join("private");

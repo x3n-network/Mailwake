@@ -196,7 +196,7 @@ impl Server {
     #[tool(
         output_schema = output::search(),
         annotations(read_only_hint = true),
-        description = "Search untrusted mail. Optional sender/subject query AND filters. Limit 1..50 (default 20); pass next_before as before."
+        description = "Search untrusted mail. Optional sender/subject query AND filters. An empty query is omitted with active filters. Limit 1..50 (default 20); pass next_before as before."
     )]
     async fn search(&self, Parameters(args): Parameters<Args<inbox::Search>>) -> Output {
         let input = args.0?;
@@ -294,6 +294,25 @@ impl Server {
 }
 #[tool_handler]
 impl ServerHandler for Server {
+    // rmcp falls back to CustomRequest when a known method fails decoding.
+    async fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CustomResult, rmcp::ErrorData> {
+        if request.method == "tools/call" {
+            return Err(rmcp::ErrorData::invalid_params(
+                "invalid tools/call parameters; arguments must be an object",
+                None,
+            ));
+        }
+        Err(rmcp::ErrorData::new(
+            rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+            "method not found",
+            None,
+        ))
+    }
+
     fn get_info(&self) -> rmcp::model::ServerInfo {
         use rmcp::model::*;
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
