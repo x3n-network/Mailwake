@@ -87,6 +87,13 @@ impl Draft {
         }
     }
 }
+enum QueueView {
+    Draft(i64),
+    Recent,
+    Approvals { limit: u8, before: Option<i64> },
+    Mcp { limit: u8, before: Option<i64> },
+}
+
 impl Account {
     fn db(&self, enable: bool) -> Result<(Connection, Vault)> {
         ensure!(self.write, "profile is read-only");
@@ -155,28 +162,37 @@ impl Account {
             "INSERT INTO drafts(id,profile,sender,agent_owner,data,expires) VALUES(?,?,?,?,?,datetime('now','+7 days'))",
             params![id,self.name, self.email, self.agent, vault.row(self,id,1).encrypt("data",serde_json::to_string(&d)?)?],
         )?;
-        let receipt = self.queue(&c, &vault, Some(id), None, None)?;
+        let receipt = self.queue(&c, &vault, QueueView::Draft(id))?;
         c.commit()?;
         Ok(receipt)
     }
     pub fn drafts(&self, id: Option<i64>) -> Result<Value> {
         let (c, vault) = self.db(false)?;
-        self.queue(&c, &vault, id, None, None)
+        self.queue(&c, &vault, id.map_or(QueueView::Recent, QueueView::Draft))
     }
     pub fn approvals(&self, before: Option<i64>, limit: u8) -> Result<Value> {
         let (c, vault) = self.db(false)?;
-        self.queue(&c, &vault, None, Some(limit), before)
+        self.queue(&c, &vault, QueueView::Approvals { limit, before })
     }
-    fn queue(
-        &self,
-        c: &Connection,
-        vault: &Vault,
-        id: Option<i64>,
-        page_size: Option<u8>,
-        before: Option<i64>,
-    ) -> Result<Value> {
-        let pending = page_size.is_some();
-        let limit = usize::from(page_size.unwrap_or(25));
+    pub(crate) fn mcp_drafts(&self, limit: u8, before: Option<i64>) -> Result<Value> {
+        ensure!((1..=50).contains(&limit), "limit must be 1..50");
+        ensure!(
+            before.is_none_or(|id| id > 0),
+            "before must be a positive draft ID from next_before"
+        );
+        let (c, vault) = self.db(false)?;
+        self.queue(&c, &vault, QueueView::Mcp { limit, before })
+    }
+    fn queue(&self, c: &Connection, vault: &Vault, view: QueueView) -> Result<Value> {
+        let (id, limit, before) = match view {
+            QueueView::Draft(id) => (Some(id), 1, None),
+            QueueView::Recent => (None, 25, None),
+            QueueView::Approvals { limit, before } | QueueView::Mcp { limit, before } => {
+                (None, usize::from(limit), before)
+            }
+        };
+        let pending = matches!(view, QueueView::Approvals { .. });
+        let paginated = pending || matches!(view, QueueView::Mcp { .. });
         let mut stmt=c.prepare("SELECT id,data,status,strftime('%Y-%m-%dT%H:%M:%SZ',created),revision,strftime('%Y-%m-%dT%H:%M:%SZ',expires) FROM drafts WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id=?3) AND (NOT ?4 OR status='pending') AND (?5 IS NULL OR id < ?5) AND (?7 IS NULL OR agent_owner=?7) ORDER BY id DESC LIMIT ?6")?;
         let mut rows = stmt.query(params![
             self.name,
@@ -184,7 +200,7 @@ impl Account {
             id,
             pending,
             before,
-            limit + usize::from(pending),
+            limit + usize::from(paginated),
             self.agent
         ])?;
         let mut items = vec![];
@@ -213,13 +229,16 @@ impl Account {
             }
             items.push(v)
         }
-        if pending {
+        if paginated {
             let more = items.len() > limit;
             items.truncate(limit);
             let next = more.then(|| items[limit - 1]["id"].clone());
-            Ok(
-                json!({"profile":self.name,"items":items,"has_more":more,"next_before":next,"untrusted":true}),
-            )
+            let mut page = json!({"items":items,"has_more":more,"next_before":next});
+            if pending {
+                page["profile"] = json!(self.name);
+                page["untrusted"] = json!(true);
+            }
+            Ok(page)
         } else if id.is_some() {
             items.pop().context("draft not found")
         } else {

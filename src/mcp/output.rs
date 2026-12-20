@@ -166,7 +166,9 @@ pub(super) fn saved() -> Schema {
 }
 
 pub(super) fn drafts() -> Schema {
-    schema(object(
-        json!({"items":{"type":"array","items":summary(),"maxItems":25}}),
-    ))
+    schema(object(json!({
+        "items":{"type":"array","items":summary(),"maxItems":50},
+        "has_more":{"type":"boolean"},
+        "next_before":{"type":["integer","null"],"minimum":1}
+    })))
 }

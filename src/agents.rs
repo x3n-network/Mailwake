@@ -17,8 +17,21 @@ pub enum Command {
         /// Active agent name from agent list
         name: String,
     },
-    /// List the latest 50 agent activity records
-    Audit,
+    /// Page through agent activity, newest first
+    Audit {
+        /// Maximum events per page (1 to 50)
+        #[arg(long,default_value_t=50,allow_negative_numbers=true,value_parser=super::page_limit)]
+        limit: usize,
+        /// Exclusive event ID from next_before
+        #[arg(long,allow_negative_numbers=true,value_parser=clap::value_parser!(i64).range(1..))]
+        before: Option<i64>,
+        /// Filter by exact agent name
+        #[arg(long)]
+        agent: Option<String>,
+        /// Filter by outcome
+        #[arg(long,value_parser=["ok","error","denied"])]
+        status: Option<String>,
+    },
 }
 #[derive(clap::ValueEnum, Clone, Copy)]
 pub enum Preset {
@@ -45,12 +58,12 @@ fn schema(db: &Connection) -> Result<()> {
 
 fn event(db: &Connection, a: &Account, name: Option<&str>, op: &str, status: &str) -> Result<()> {
     db.execute(
-        "INSERT INTO agent_events(profile,sender,name,op,status) VALUES(?,?,?,?,?)",
+        "INSERT INTO agent_events(profile,sender,name,op,status,at) VALUES(?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))",
         params![a.name, a.email, name, op, status],
     )?;
     Ok(())
 }
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
         && name
@@ -90,10 +103,30 @@ fn command(db: &mut Connection, a: &Account, cmd: Command) -> Result<Value> {
             let agents=stmt.query_map(params![a.name,a.email],|r|Ok(json!({"name":r.get::<_,String>(0)?,"preset":r.get::<_,String>(1)?,"revoked":r.get::<_,bool>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
             json!({"agents":agents})
         }
-        Command::Audit => {
-            let mut stmt=tx.prepare("SELECT at,name,op,status FROM agent_events WHERE profile=? AND sender=? ORDER BY id DESC LIMIT 50")?;
-            let events=stmt.query_map(params![a.name,a.email],|r|Ok(json!({"at":r.get::<_,String>(0)?,"name":r.get::<_,Option<String>>(1)?,"op":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            json!({"events":events})
+        Command::Audit {
+            limit,
+            before,
+            agent,
+            status,
+        } => {
+            ensure!(
+                agent.as_deref().is_none_or(valid_name),
+                "invalid agent name"
+            );
+            let mut stmt = tx.prepare(
+                "SELECT id,at,name,op,status FROM agent_events
+                WHERE profile=?1 AND sender=?2 AND (?3 IS NULL OR id < ?3)
+                AND (?4 IS NULL OR name=?4) AND (?5 IS NULL OR status=?5)
+                ORDER BY id DESC LIMIT ?6",
+            )?;
+            let mut events = stmt.query_map(params![a.name,a.email,before,agent,status,limit+1],|r|Ok(json!({
+                "id":r.get::<_,i64>(0)?,"at":r.get::<_,String>(1)?,"name":r.get::<_,Option<String>>(2)?,
+                "op":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?
+            })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let more = events.len() > limit;
+            events.truncate(limit);
+            let next = more.then(|| events[limit - 1]["id"].clone());
+            json!({"events":events,"has_more":more,"next_before":next})
         }
     };
     tx.commit()?;
@@ -105,6 +138,62 @@ fn read_op(op: &str) -> bool {
 }
 fn valid_op(op: &str) -> bool {
     read_op(op) || matches!(op, "draft" | "reply" | "drafts")
+}
+pub(super) enum Access {
+    Denied,
+    Reader,
+    Assistant,
+}
+impl Access {
+    pub(super) fn allows(&self, op: &str) -> bool {
+        match self {
+            Self::Denied => false,
+            Self::Reader => read_op(op),
+            Self::Assistant => valid_op(op),
+        }
+    }
+}
+fn resolve(
+    db: &Connection,
+    a: &Account,
+    name: Option<&str>,
+    token: Option<&str>,
+) -> Result<Access> {
+    match (name, token) {
+        (None, None) => {
+            let legacy: bool = db.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM agents WHERE profile=? AND sender=?)",
+                params![a.name, a.email],
+                |r| r.get(0),
+            )?;
+            Ok(if legacy {
+                Access::Assistant
+            } else {
+                Access::Denied
+            })
+        }
+        (Some(name), Some(token)) => {
+            let digest = Sha256::digest(token.as_bytes());
+            let preset = db.query_row("SELECT preset FROM agents WHERE profile=? AND sender=? AND name=? AND digest=? AND revoked=0", params![a.name,a.email,name,&digest[..]], |r| r.get::<_,String>(0)).optional()?;
+            Ok(match preset.as_deref() {
+                Some("assistant") => Access::Assistant,
+                Some("readonly") => Access::Reader,
+                _ => Access::Denied,
+            })
+        }
+        _ => Ok(Access::Denied),
+    }
+}
+pub(super) fn discovery(a: &Account) -> Result<Access> {
+    let db = accounts::db()?;
+    schema(&db)?;
+    let token = std::env::var_os("MAILWAKE_AGENT_TOKEN");
+    resolve(
+        &db,
+        a,
+        a.agent.as_deref(),
+        token.as_ref().map(|s| s.to_str().unwrap_or_default()),
+    )
 }
 pub fn authorize(a: &Account, name: Option<&str>, op: &str) -> Result<()> {
     let token = std::env::var_os("MAILWAKE_AGENT_TOKEN");
@@ -120,26 +209,17 @@ fn check(
 ) -> Result<()> {
     schema(db)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let allowed = valid_op(op)
-        && match (name, token) {
-            (None, None) => tx.query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM agents WHERE profile=? AND sender=?)",
-                params![a.name, a.email],
-                |r| r.get::<_, bool>(0),
-            )?,
-            (Some(name), Some(token)) => {
-                let digest = Sha256::digest(token.as_bytes());
-                let preset=tx.query_row("SELECT preset FROM agents WHERE profile=? AND sender=? AND name=? AND digest=? AND revoked=0",params![a.name,a.email,name,&digest[..]],|r|r.get::<_,String>(0)).optional()?;
-                preset.as_deref() == Some("assistant")
-                    || (preset.as_deref() == Some("readonly") && read_op(op))
-            }
-            _ => false,
-        };
+    let access = resolve(&tx, a, name, token)?;
+    let allowed = access.allows(op);
     if !allowed {
         let op = if valid_op(op) { op } else { "unknown" };
         event(&tx, a, name.filter(|s| valid_name(s)), op, "denied")?;
     }
     tx.commit()?;
+    ensure!(
+        allowed || !matches!(access, Access::Reader) || !valid_op(op),
+        "permission_denied: readonly agent"
+    );
     ensure!(allowed, "agent authorization denied");
     Ok(())
 }
@@ -321,14 +401,35 @@ mod tests {
         let err = check(&mut db, &a, Some(token), token, Some(token)).unwrap_err();
         assert!(!err.to_string().contains(token));
         command(&mut db, &a, Command::Revoke { name: "bot".into() })?;
-        let audit = command(&mut db, &a, Command::Audit)?;
+        let audit = command(
+            &mut db,
+            &a,
+            Command::Audit {
+                limit: 50,
+                before: None,
+                agent: None,
+                status: None,
+            },
+        )?;
         assert!(!audit.to_string().contains(token));
         let events = audit["events"].as_array().unwrap();
         assert_eq!(events.len(), 50);
         assert_eq!(events[0]["op"], "revoke");
         assert_eq!(events[1]["status"], "denied");
         a.email = "another@example.org".into();
-        assert_eq!(command(&mut db, &a, Command::Audit)?["events"], json!([]));
+        assert_eq!(
+            command(
+                &mut db,
+                &a,
+                Command::Audit {
+                    limit: 50,
+                    before: None,
+                    agent: None,
+                    status: None
+                }
+            )?["events"],
+            json!([])
+        );
         Ok(())
     }
     #[test]
@@ -347,7 +448,16 @@ mod tests {
             check(&mut db, &a, Some("bot"), "reply", added["token"].as_str())?;
             complete(&db, &a, "bot", "reply", ok)?;
         }
-        let log = command(&mut db, &a, Command::Audit)?;
+        let log = command(
+            &mut db,
+            &a,
+            Command::Audit {
+                limit: 50,
+                before: None,
+                agent: None,
+                status: None,
+            },
+        )?;
         assert_eq!(log["events"][0]["status"], "error");
         assert_eq!(log["events"][1]["status"], "ok");
         assert!(complete(&db, &a, "bot", "invalid operation", false).is_err());

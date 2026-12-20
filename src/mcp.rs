@@ -10,7 +10,14 @@ struct Server {
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Empty {}
+struct DraftPage {
+    /// Drafts per page (1 to 50, default 25).
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<u8>,
+    /// Exclusive cursor: pass next_before from the previous page.
+    #[schemars(range(min = 1))]
+    before: Option<i64>,
+}
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Id {
@@ -140,6 +147,7 @@ type Output = Result<rmcp::model::CallToolResult, String>;
 impl Server {
     async fn call(&self, cmd: Action) -> Output {
         let account = self.account.clone();
+        let draft_page = matches!(&cmd, Action::McpDrafts { .. });
         tokio::task::spawn_blocking(move || -> Result<Value> {
             let op = match &cmd {
                 Action::Inbox { .. } | Action::Unread { .. } => "inbox",
@@ -149,7 +157,7 @@ impl Server {
                 Action::Attachments { .. } => "attachments",
                 Action::Draft { .. } => "draft",
                 Action::Reply { .. } => "reply",
-                Action::Drafts => "drafts",
+                Action::McpDrafts { .. } => "drafts",
                 _ => return Err(anyhow!("operation unavailable through MCP")),
             };
             let name = account.agent.as_deref();
@@ -164,12 +172,12 @@ impl Server {
         .await
         .map_err(|_| "worker stopped".to_string())?
         .map(|v| {
-            if v.is_array() {
+            if draft_page {
                 let mut result =
                     rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text(
-                        v.to_string(),
+                        v["items"].to_string(),
                     )]);
-                result.structured_content = Some(json!({"items":v}));
+                result.structured_content = Some(v);
                 result
             } else {
                 rmcp::model::CallToolResult::structured(v)
@@ -285,15 +293,38 @@ impl Server {
     #[tool(
         output_schema = output::drafts(),
         annotations(read_only_hint = true),
-        description = "List up to 25 local draft statuses. Named assistants see only their own drafts."
+        description = "List local draft summaries, newest first (limit 1..50, default 25). Named assistants see only their own drafts. Pass structuredContent.next_before as before when has_more is true. Text output remains a bare array."
     )]
-    async fn drafts(&self, Parameters(args): Parameters<Args<Empty>>) -> Output {
-        args.0?;
-        self.call(Action::Drafts).await
+    async fn drafts(&self, Parameters(args): Parameters<Args<DraftPage>>) -> Output {
+        let p = args.0?;
+        self.call(Action::McpDrafts {
+            limit: p.limit.unwrap_or(25),
+            before: p.before,
+        })
+        .await
     }
 }
 #[tool_handler]
 impl ServerHandler for Server {
+    async fn list_tools(
+        &self,
+        _: Option<rmcp::model::PaginatedRequestParams>,
+        _: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let account = self.account.clone();
+        let access = tokio::task::spawn_blocking(move || agents::discovery(&account))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| rmcp::ErrorData::internal_error("tool discovery unavailable", None))?;
+        let mut tools = Self::tool_router().list_all();
+        tools.retain(|tool| access.allows(&tool.name));
+        Ok(rmcp::model::ListToolsResult {
+            tools,
+            meta: None,
+            next_cursor: None,
+        })
+    }
     // rmcp falls back to CustomRequest when a known method fails decoding.
     async fn on_custom_request(
         &self,

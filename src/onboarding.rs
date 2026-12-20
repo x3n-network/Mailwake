@@ -18,6 +18,9 @@ pub enum Command {
         /// Absolute path to MailWake (defaults to the running executable)
         #[arg(long)]
         executable: Option<PathBuf>,
+        /// Registered agent name only; inject MAILWAKE_AGENT_TOKEN privately at launch
+        #[arg(long)]
+        agent: Option<String>,
     },
 }
 
@@ -34,6 +37,52 @@ pub enum Client {
     GrokBotBox,
     #[value(alias = "json")]
     Generic,
+}
+
+pub(super) fn demo_setup(compact: bool) -> Result<Value> {
+    use super::{Account, Action};
+    let demo = Account::load("demo".into())?;
+    let page = demo.run(Action::Inbox {
+        limit: 1,
+        before: None,
+    })?;
+    let id = page["items"][0]["id"]
+        .as_str()
+        .context("demo inbox is empty")?;
+    let message = demo.run(Action::Read {
+        id: id.into(),
+        full: false,
+        view: Default::default(),
+    })?;
+    ensure!(
+        message["id"] == id && message["body"].as_str().is_some_and(|s| !s.is_empty()),
+        "demo read failed"
+    );
+    let attachments = message["attachments"]
+        .as_u64()
+        .context("missing demo attachment count")?;
+    let steps = [
+        "mailwake --profile demo inbox".to_string(),
+        format!("mailwake --profile demo read {id}"),
+        format!("mailwake --profile demo attachments {id}"),
+        "mailwake --profile demo integrate --help".to_string(),
+    ];
+    if compact {
+        return Ok(json!({"profile":"demo", "offline":true,
+            "first_read":{"id":id,"attachments":attachments,"untrusted":true},
+            "next_steps":steps}));
+    }
+    println!("Offline demo: read {id} from the synthetic inbox ({attachments} attachments).");
+    println!("No account connected, agent enrolled or settings changed.\n");
+    println!("Explore the inbox and inspect attachment details without saving files:");
+    for step in &steps[..3] {
+        println!("  {step}");
+    }
+    println!("\nPreview integration options:\n  {}", steps[3]);
+    println!(
+        "Start with a readonly agent for triage. An assistant can also queue drafts for human approval."
+    );
+    Ok(Value::Null)
 }
 
 fn describe(command: &clap::Command) -> Value {
@@ -69,7 +118,11 @@ impl Command {
                 root.build();
                 Ok(describe(&root))
             }
-            Self::Integrate { client, executable } => {
+            Self::Integrate {
+                client,
+                executable,
+                agent,
+            } => {
                 let path = match executable {
                     Some(path) => path.clone(),
                     None => std::env::current_exe()?,
@@ -80,11 +133,17 @@ impl Command {
                     !command.contains(char::is_control),
                     "invalid executable path"
                 );
-                let args = if profile.starts_with('-') {
+                let mut args = if profile.starts_with('-') {
                     json!([format!("--profile={profile}"), "mcp"])
                 } else {
                     json!(["--profile", profile, "mcp"])
                 };
+                if let Some(name) = agent {
+                    ensure!(super::agents::valid_name(name), "invalid agent name");
+                    args.as_array_mut()
+                        .expect("argument array")
+                        .extend([json!("--agent"), json!(name)]);
+                }
                 match client {
                     Client::Codex if !as_json => {
                         // For control-free strings, JSON quoting also produces TOML basic strings.

@@ -73,7 +73,7 @@ impl BodyInput {
 enum Action {
     #[command(flatten)]
     Onboarding(onboarding::Command),
-    /// Connect a named account using a terminal and OS keyring
+    /// Try the offline demo, or connect a named profile using a terminal and OS keyring
     Setup {
         /// Choose a permission preset
         #[arg(long, value_enum)]
@@ -293,6 +293,8 @@ enum Action {
     },
     /// List the latest 25 local drafts
     Drafts,
+    #[command(skip)]
+    McpDrafts { limit: u8, before: Option<i64> },
     /// Show pending drafts awaiting human review, newest first
     Approvals {
         /// Pending drafts per page (1–50)
@@ -482,6 +484,7 @@ impl Account {
             | Watch(_)
             | Folders
             | Drafts
+            | McpDrafts { .. }
             | Approvals { .. }
             | History { .. }
             | Review { .. } => "read",
@@ -554,6 +557,7 @@ impl Account {
                 attach,
             } => self.forward(&id, to, body.read(true)?, attach),
             Action::Drafts => self.drafts(None),
+            Action::McpDrafts { limit, before } => self.mcp_drafts(limit, before),
             Action::Approvals { before, limit } => self.approvals(before, limit),
             Action::Review { id, revision } => self.review(id, revision),
             Action::History { id, before } => self.history(id, before),
@@ -702,6 +706,9 @@ fn execute(cli: Cli) -> Result<Value> {
         _ => (),
     }
     if let Action::Setup { preset } = cli.command {
+        if cli.profile == "demo" && preset.is_none() {
+            return onboarding::demo_setup(cli.json);
+        }
         return setup(cli.profile, preset);
     }
     if let Action::Check {

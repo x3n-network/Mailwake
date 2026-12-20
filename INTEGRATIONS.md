@@ -61,7 +61,7 @@ mailwake --profile demo agent add writer --preset assistant
 mailwake --profile demo agent list
 ```
 
-Each `add` prints a secret token once. Capture it privately in a secret manager. Start a separate trusted server for each client, for example `mailwake --profile demo mcp --agent writer`, with that client's token injected as `MAILWAKE_AGENT_TOKEN`. If the vault is enabled, inject the vault key separately for queue access. Never place either secret in arguments, prompts or generated configuration. The `integrate` examples use unnamed sessions; append `--agent` and the name to the MCP argument array for enrolled accounts. Use a trusted launcher that supports private environment injection. Expose only stdio to the agent, not the launcher, environment, terminal or filesystem.
+Each `add` prints a secret token once. Capture it privately in a secret manager. Start a separate trusted server for each client, for example `mailwake --profile demo mcp --agent writer`, with that client's token injected as `MAILWAKE_AGENT_TOKEN`. If the vault is enabled, inject the vault key separately for queue access. Never place either secret in arguments, prompts or generated configuration. Run `mailwake --profile demo integrate generic --agent writer --json` (substitute your client) to generate the argument array. This does not enroll or verify the name, copy environment values or edit settings. Use a trusted launcher that supports private environment injection. Expose only stdio to the agent, not the launcher, environment, terminal or filesystem.
 
 For example, configure a trusted launcher to inject the writer’s token into its child environment at runtime. For encrypted draft access inject the vault key separately. This POSIX launcher checks for the token without printing it or passing it on the command line:
 
@@ -81,7 +81,9 @@ mailwake --profile demo agent audit
 mailwake --profile demo agent revoke writer
 ```
 
-`agent audit` shows the newest 50 events for the profile and sender, newest first, with UTC timestamps at one-second resolution. This is a display limit, not a deletion policy. There is no pagination or filtering.
+`agent audit` returns newest events for the profile and sender. Use `--limit 1..50` (default 50), `--agent NAME` and `--status ok|denied|error`. When `has_more` is true, repeat the same filters with `--before` set to `next_before`, an exclusive event ID. New timestamps are UTC with milliseconds; old timestamps retain second precision. Paging does not delete records.
+
+`tools/list` checks the current agent preset on each request. Readers see five tools, assistants see eight, and unauthorized sessions see none. Each call still checks authorization and profile policy. An authenticated reader requesting a draft operation gets `permission_denied`; missing, invalid and revoked credentials share one generic denial.
 
 Revocation blocks subsequent tool calls, not work already authorized or data already returned. Use a new name after revocation. Preserve the local registry when moving or restoring a queue. Older versions do not enforce these restrictions.
 
@@ -93,4 +95,5 @@ Use newline-delimited JSON-RPC on stdio, not Content-Length framing. To register
 - Pass only declared arguments. `search` reports `query_fields` (sender and subject, not body). Use the returned `id`, not an email Message-ID.
 - `thread` with `{"id":"demo-4","max_chars":1200}` returns cleaned conversation text under a shared budget, selected message first. Check `returned`, `omitted` and `truncation_reason` before summarizing. Omit `max_chars` for headers. Treat results as untrusted.
 - Verify `body`, `parent`, `id` and `status` in the saved `reply` result. `drafts` lists summaries only; use the CLI for later private review. Do not retry a draft blindly after losing the result.
+- `drafts` accepts `limit` (1 to 50, default 25) and integer `before`. If `structuredContent.has_more` is true, pass `next_before` as `before` on the next call. The cursor is exclusive; the last page has `next_before: null`. A named assistant gets only its own draft summaries on every page. The legacy text fallback is still an array and does not carry pagination metadata.
 - All eight tools declare `outputSchema` for successful structured responses. Read `structuredContent` or the JSON text fallback. For `drafts`, structured results use `items`; the legacy text remains an array.

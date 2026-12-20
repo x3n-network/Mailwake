@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 preview
+
+- Generate named-agent launch arguments with `integrate CLIENT --agent NAME`. Inject secrets separately at launch.
+- Filter tool discovery by current agent access. Distinguish readonly permission denials from authentication failures.
+- Page operator-only audit events by ID, filter by agent and outcome, and record new UTC timestamps with milliseconds.
+
+- `mailwake setup` now verifies a first offline demo read and suggests next steps. Use `--json` for a machine-readable receipt. Named account setup is unchanged.
+
+- Page through MCP draft summaries with `limit` and `before`. Named assistants can page only through their own drafts. The legacy text array and the CLI `drafts` command are unchanged.
+
 ## 0.4.1 preview
 
 - Inspect vault lock and cleanup state without a key or queue updates. A supplied key must still verify for an encrypted queue.

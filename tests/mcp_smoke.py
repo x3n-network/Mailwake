@@ -57,7 +57,10 @@ async def test(target='grokbot', machine='desktop'):
                 assert not r.is_error, r
                 assert r.content[0].type == 'text'
                 text = json.loads(r.content[0].text)
-                assert r.structured_content == (dict(items=text) if name=='drafts' else text)
+                if name == 'drafts':
+                    assert r.structured_content == dict(items=text, has_more=False, next_before=None)
+                else:
+                    assert r.structured_content == text
                 check_output(validators[name].schema, r.structured_content, name)
                 return text
             item = (await call('inbox', limit=1))['items'][0]
@@ -153,12 +156,13 @@ async def test(target='grokbot', machine='desktop'):
             assert summary['cc'] == ['team@example.org']
             assert summary['attachments'] == [dict(filename='note.txt', size=3,
                                                    sha256=hashlib.sha256(b'abc').hexdigest())]
-            assert not validators['drafts'].is_valid({'items': [receipt]})
-            assert not validators['drafts'].is_valid({'items': [{**summary, 'cc': [1]}]})
+            draft_page = {'has_more': False, 'next_before': None}
+            assert not validators['drafts'].is_valid({**draft_page, 'items': [receipt]})
+            assert not validators['drafts'].is_valid({**draft_page, 'items': [{**summary, 'cc': [1]}]})
             for key in ('filename', 'size', 'sha256'):
                 metadata = summary['attachments'][0].copy()
                 del metadata[key]
-                assert not validators['drafts'].is_valid({'items': [{**summary, 'attachments': [metadata]}]})
+                assert not validators['drafts'].is_valid({**draft_page, 'items': [{**summary, 'attachments': [metadata]}]})
             print('demo read, search, reply, persistence and approval denial OK')
 
 asyncio.run(test())

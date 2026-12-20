@@ -84,7 +84,12 @@ async def test():
             else:
                 raise AssertionError('absent tool was routed')
             drafts = await client.call_tool('drafts', {})
-            assert drafts.structured_content == {'items': []}
+            assert drafts.structured_content == {'items': [], 'has_more': False, 'next_before': None}
+            for args in [{'limit': n} for n in (0, -1, 51, 1.5, marker)] + [
+                {'before': n} for n in (0, -1, 2**63, marker)
+            ]:
+                bad = await client.call_tool('drafts', args)
+                assert bad.is_error and marker not in str(bad)
             print('Sanitized MCP argument errors OK')
 
 

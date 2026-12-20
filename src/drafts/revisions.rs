@@ -42,14 +42,14 @@ impl Account {
             let (_,current_revision,_) = self.pending_draft(&tx,id)?;
             return Err(DraftChanged {id,current_revision}.into());
         }
-        let receipt = self.queue(&tx, &vault, Some(id), None, None)?;
+        let receipt = self.queue(&tx, &vault, QueueView::Draft(id))?;
         tx.commit()?;
         Ok(receipt)
     }
     pub fn review(&self, id: i64, revision: Option<i64>) -> Result<Value> {
         let (mut db, vault) = self.db(false)?;
         let tx = db.transaction()?;
-        let mut v = self.queue(&tx, &vault, Some(id), None, None)?;
+        let mut v = self.queue(&tx, &vault, QueueView::Draft(id))?;
         if let Some(n) = revision
             && v["revision"] != n
         {
@@ -66,7 +66,7 @@ impl Account {
     pub fn history(&self, id: i64, before: Option<i64>) -> Result<Value> {
         let (mut db, vault) = self.db(false)?;
         let tx = db.transaction()?;
-        let v = self.queue(&tx, &vault, Some(id), None, None)?;
+        let v = self.queue(&tx, &vault, QueueView::Draft(id))?;
         let mut items = Vec::new();
         let current = v["revision"].as_i64().context("invalid revision")?;
         if before.is_none_or(|n| current < n) {

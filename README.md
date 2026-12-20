@@ -6,6 +6,8 @@ Email for agents and terminals. One Rust binary, a JSON CLI and a local stdio MC
 
 ## Try it without an account
 
+**Development build:** Run `mailwake setup` to read the newest synthetic message offline and see the next commands. `mailwake --profile demo setup --json` returns a receipt and steps without printing message content. Neither creates state or registers an agent. A named profile uses the separate account setup flow; `--preset` requires a named profile. Released v0.4.1 users can use the individual demo commands below.
+
 **Recommended:** download the ZIP and matching `.sha256` for your OS and CPU from [GitHub Releases](https://github.com/x3n-network/Mailwake/releases). In the download directory run `sha256sum -c NAME.zip.sha256` on Linux or `shasum -a 256 -c NAME.zip.sha256` on macOS. On Windows compare `Get-FileHash NAME.zip -Algorithm SHA256` to the checksum file. Stop on mismatch. Extract into a new private folder and run `./mailwake --version` (`.\mailwake.exe --version` on Windows). Linux builds use glibc. Use the executable path instead of `mailwake` below if it isn't on PATH.
 
 **From source:** use Rust 1.98 or newer and Cargo. On Debian/Ubuntu install `build-essential pkg-config cmake libssl-dev` first. With rustup, use `rustup update stable` and check `rustc --version`. From the repository:
